@@ -316,17 +316,8 @@ static long next_vsync(void) {
   return vsync_got ? vsync_ns : 0;
 }
 
-static void frame_lock_wait(void) {
+static int choreo_ready(void) {
   static int state; /* 0 not tried, 1 working, -1 not available */
-  static double period; /* a refresh, ns (0: not measured since the lock went on or the surface changed) */
-  static int k;
-  static long begun; /* the refresh the last frame began at */
-  static int was_on, off;
-  int on = app_frame_lock();
-  if (!on || !A.window) {
-    period = 0, was_on = 0, k = 0;
-    return;
-  }
   if (state == 0) {
     void *lib = dlopen("libandroid.so", RTLD_NOW);
     choreo_get = lib ? (void *(*)(void))dlsym(lib, "AChoreographer_getInstance") : NULL;
@@ -338,7 +329,85 @@ static void frame_lock_wait(void) {
     state = choreo ? 1 : -1;
     fprintf(stderr, "frame rate: %s\n", state == 1 ? "counting refreshes through the Choreographer" : "no Choreographer, the lock only asks the system");
   }
-  if (state != 1) return;
+  return state == 1;
+}
+
+/* Test (MT3DX_LOWLAT=1 in test.env): a frame per refresh at most, each begun at a refresh. Without it a 60 Hz screen (where the lock waits for
+ * nothing) holds the game back only when the swapchain has no free image, so the game runs as far ahead of the screen as the system's queue
+ * allows, two frames or so, and a press is that much later on screen. Waiting for the refresh keeps the queue empty: a frame late by a refresh
+ * is then seen as one, as on the Pi's SDL_VIDEO_DOUBLE_BUFFER. */
+/* (test log: when the frame's parts began and ended, now_s: its loop's top, the app's frame, the present; for lowlat_wait's line on a late frame) */
+static double FT_TOP, FT_APP0, FT_APP1, FT_LOCK, FT_MOVIE, FT_RUMBLE, FT_P0, FT_P1;
+
+/* Test (MT3DX_HINT=1 in test.env): Android 13's performance hint for the game thread. Each frame's work time goes to the system against a target of
+ * a refresh, so the CPU's clocks are raised before a frame runs long, not after (with the low latency wait the CPU idles a third of each frame and
+ * may be clocked down for it). Looked up at run time; an older Android: nothing. */
+static void perf_hint(double work_s) {
+  static int on = -1;
+  static void *session;
+  static int (*report)(void *, int64_t);
+  if (on < 0) {
+    on = getenv("MT3DX_HINT") && atoi(getenv("MT3DX_HINT")) > 0;
+    if (!on) return;
+    void *lib = dlopen("libandroid.so", RTLD_NOW);
+    void *(*get_manager)(void) = lib ? (void *(*)(void))dlsym(lib, "APerformanceHint_getManager") : NULL;
+    void *(*create)(void *, const int32_t *, size_t, int64_t) = lib ? (void *(*)(void *, const int32_t *, size_t, int64_t))dlsym(lib, "APerformanceHint_createSession") : NULL;
+    report = lib ? (int (*)(void *, int64_t))dlsym(lib, "APerformanceHint_reportActualWorkDuration") : NULL;
+    void *manager = get_manager ? get_manager() : NULL;
+    const int32_t tid = (int32_t)gettid();
+    session = manager && create && report ? create(manager, &tid, 1, 1000000000LL / 60) : NULL;
+    fprintf(stderr, "frame rate: MT3DX_HINT: %s\n", session ? "the game thread's work times go to the system's performance hint (target 16.7 ms)" : "no performance hint on this Android");
+    if (!session) on = 0;
+  }
+  if (on && work_s > 0) report(session, (int64_t)(work_s * 1e9));
+}
+
+static void lowlat_wait(void) {
+  static int on = -1;
+  if (on < 0) {
+    on = getenv("MT3DX_LOWLAT") && atoi(getenv("MT3DX_LOWLAT")) > 0;
+    if (on) fprintf(stderr, "frame rate: MT3DX_LOWLAT: each frame waits for the next refresh (no frames queued ahead)\n");
+  }
+  if (!(on && A.window && choreo_ready())) return;
+  /* (test log: a frame begun a refresh or more after the last one's, and why: its work ran past the refresh, or the callback came late) */
+  static long prev_vs;
+  static double prev_out;
+  static int frames, late;
+  const double t_in = now_s();
+  if (prev_out > 0) perf_hint(t_in - prev_out);
+  const long vs = next_vsync();
+  const double t_out = now_s();
+  if (vs && prev_vs) {
+    const double gap = (double)(vs - prev_vs) * 1e-6;
+    ++frames;
+    if (gap > 25.0) {
+      ++late;
+      fprintf(stderr, "lowlat late: t %.3f racing %d: %.1f ms between the refreshes two frames began at; the frame's work %.1f ms, ended %.1f ms after its refresh; waited %.1f ms; the callback came %.1f ms after its refresh\n",
+              t_out, app_racing(), gap, (t_in - prev_out) * 1e3, t_in * 1e3 - (double)prev_vs * 1e-6, (t_out - t_in) * 1e3, t_out * 1e3 - (double)vs * 1e-6);
+      fprintf(stderr, "lowlat late:   its parts: wait for input %.1f, input %.1f, app frame %.1f, frame rate %.1f, movie and bgm %.1f, rumble %.1f, then %.1f, present %.1f, then %.1f ms\n",
+              (FT_TOP - prev_out) * 1e3, (FT_APP0 - FT_TOP) * 1e3, (FT_APP1 - FT_APP0) * 1e3, (FT_LOCK - FT_APP1) * 1e3, (FT_MOVIE - FT_LOCK) * 1e3, (FT_RUMBLE - FT_MOVIE) * 1e3,
+              (FT_P0 - FT_RUMBLE) * 1e3, (FT_P1 - FT_P0) * 1e3, (t_in - FT_P1) * 1e3);
+    }
+    if (frames >= 3600) {
+      fprintf(stderr, "lowlat: %d of %d frames began a refresh late\n", late, frames);
+      frames = late = 0;
+    }
+  }
+  prev_vs = vs, prev_out = t_out;
+}
+
+static void frame_lock_wait(void) {
+  static double period; /* a refresh, ns (0: not measured since the lock went on or the surface changed) */
+  static int k;
+  static long begun; /* the refresh the last frame began at */
+  static int was_on, off;
+  int on = app_frame_lock();
+  if (!on || !A.window) {
+    period = 0, was_on = 0, k = 0;
+    lowlat_wait();
+    return;
+  }
+  if (!choreo_ready()) return;
   if (!was_on) was_on = 1, period = 0; /* (measured again: the panel may have changed its rate for the lock) */
   if (period == 0) { /* the refresh period, from 30 of them (a quarter of a second at 120 Hz) */
     long first = next_vsync(), last = first;
@@ -357,7 +426,10 @@ static void frame_lock_wait(void) {
     else fprintf(stderr, "frame rate: the display runs at %.1f Hz, no whole multiple of 60 above 1: the lock waits for no refresh\n", hz);
     begun = last;
   }
-  if (k < 2) return;
+  if (k < 2) {
+    lowlat_wait();
+    return;
+  }
   /* Wait for the refresh nearest the next game step's time, a 60th of a second after the last one's: that is k refreshes after the last frame, and one
    * fewer now and then when the panel is a little under k * 60 Hz (the Thor's 120 Hz is 118.4), which keeps the game at 60 steps a second, as the host's
    * is, in place of 59.2 and a step added every second or so to keep up. A late frame starts the clock again from where it is. */
@@ -501,6 +573,7 @@ static void *game(void *arg) {
     tilt = A.tilt, tilt_new = A.tilt_new;
     A.tilt_new = 0;
     pthread_mutex_unlock(&A.mx);
+    FT_TOP = now_s();
     if (!SURFACE_UP) continue;
     if (!A.started) {
       A.started = 1;
@@ -534,10 +607,15 @@ static void *game(void *arg) {
     if (getenv("MT3DX_AUTODRIVE") && app_racing()) { /* tests: the accelerator held in a race, only below MT3DX_AUTODRIVE_KMH */
       app_key(APP_KEY_ACCEL, !getenv("MT3DX_AUTODRIVE_KMH") || app_speed_kmh() < (float)atof(getenv("MT3DX_AUTODRIVE_KMH")));
     }
+    FT_APP0 = now_s();
     app_frame(dt);
+    FT_APP1 = now_s();
     frame_lock_apply();
+    FT_LOCK = now_s();
     sync_movie();
+    FT_MOVIE = now_s();
     pad_rumble_frame();
+    FT_RUMBLE = now_s();
     if (app_exit_requested() && !A.exit_sent) { /* the main menu's EXIT: MainActivity closes the app */
       A.exit_sent = 1;
       (*env_here())->CallVoidMethod(env_here(), A.activity, A.exit_app);
@@ -548,6 +626,7 @@ static void *game(void *arg) {
     const GLenum discard[] = { GL_DEPTH_EXT, GL_STENCIL_EXT };
     if (discard_fb) discard_fb(GL_FRAMEBUFFER, 2, discard);
     double p0 = now_s();
+    FT_P0 = p0;
 #ifdef WMMT_VK
     /* (the swapchain made again for a new size or rotation) */
     if (vkgl_present() != 0 && A.window) {
@@ -558,6 +637,7 @@ static void *game(void *arg) {
 #else
     eglSwapBuffers(A.dpy, A.surface);
 #endif
+    FT_P1 = now_s();
     app_frame_done((now_s() - p0) * 1000.0);
     frame_lock_wait();
   }

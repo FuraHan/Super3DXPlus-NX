@@ -19,10 +19,13 @@ typedef struct {
 /* the traffic (yt::COtherGen): its four models, in the order of data/othercar's path tables */
 enum { CAR_TRAFFIC_NZE121, CAR_TRAFFIC_KZH100G, CAR_TRAFFIC_TRUCK, CAR_TRAFFIC_RC2, CAR_TRAFFIC_MODELS };
 #define CAR_TRAFFIC 12 /* at most on the road at once */
+#define CAR_ONCOMER 6 /* the oncoming lane's cars at most (yt::COnComerManager's ids 0..5; CSeq::GetInfoOnComerDisp takes 0..5) */
 #define CAR_RIVALS 3   /* SConfigPlay's rivals in one race */
 typedef struct {
   int model;      /* CAR_TRAFFIC_* */
   float body[16]; /* model matrix, like car_state.body */
+  int id;         /* (the oncoming lane's: COnComerManager's id, which a car keeps while it is shown; smooth motion blends by it) */
+  float lamp;     /* (the oncoming lane's: its headlights' size, clOnComerCarManager::update's; 0 none) */
 } car_traffic;
 
 /* A car scraping a wall (SInfoCarEffect, CMachine/CRivalCar::GetInfoCarEffect): how hard
@@ -52,6 +55,8 @@ typedef struct {
 typedef struct {
   int turbo, valb, backfire, gyap;
   float turbin_vol, turbin_hz, air_vol, air_hz, valb_vol, backfire_vol, backfire_hz, gyap_vol, gyap_hz;
+  int rev;       /* the rotary's rev tone is on (CInfoSEMc +0x1d: Mc_Req plays loop 5, race_se/rx7_rev1, while it is) */
+  float rev_vol; /* its level (+0x84) */
 } car_se;
 
 /* The time attack as the arcade's consoles show it: CSeq::Get2DInfoRace and Get2DInfoMap,
@@ -185,6 +190,8 @@ typedef struct {
   int jct_block[2];   /* junction blocks to show (ids for car_jct_block_name, 0 = none) */
   int n_traffic;      /* the traffic cars on the road this frame */
   car_traffic traffic[CAR_TRAFFIC];
+  int n_oncomer;      /* the oncoming lane's cars this frame (yt::COnComerManager: the far side of a divided road) */
+  car_traffic oncomer[CAR_ONCOMER];
   /* the rivals (car_set_rivals), each: on the road near enough to draw, and its model matrix
    * like body (CSeq::GetInfoRivalCarDisp) */
   int rival_shown[CAR_RIVALS];
@@ -322,11 +329,16 @@ typedef struct {
   void *ctx;
 } car_link_io;
 void car_set_versus(int pcb, const car_link_car *others, int n, int ramp, float km, unsigned seed, const car_link_io *io);
+/* GAME OPTIONS > TIME LIMIT: off holds the race's time left at 999 (it never runs out); a versus takes the host's. Set before car_start. */
+void car_set_timer_off(int off);
+int car_timer_off(void);
 void car_link_deliver(int pcb, const unsigned char *packet, int len);
 /* the app saw a contact with a rival: the measuring files the prediction's errors by the time after it */
 void car_link_contact(void);
 /* a machine left the race: its car goes off the road and out of the others' reach (the link keeps its slot) */
 void car_link_drop(int pcb);
+/* FREE DRIVE: move the race's goal to km ahead of the car (mid-race) */
+void car_goal_ahead(float km);
 /* the join ramp's name (C1_IN_KANDABASHI ...) */
 const char *car_link_ramp_name(int ramp);
 

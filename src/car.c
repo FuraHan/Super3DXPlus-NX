@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "phys/rc_runtime.h"
 
@@ -17,6 +18,7 @@ void f_8983f64(void); /* yt::CSeq::Exec(std::auto_ptr<clGameInput> const&) */
 void f_89a2584(void); /* yt::CElapse::Init */
 void f_89a2548(void); /* yt::CElapse::SetByMul */
 void f_89825a8(void); /* yt::CSeq::GetInfoOtherCarDisp */
+void f_8982630(void); /* yt::CSeq::GetInfoOnComerDisp(int, SInfoOnComerDisp*) */
 void f_89b45d0(void); /* yt::CMachine::GetInfoCarDisp */
 void f_89b410c(void); /* yt::CMachine::GetInfoCarEffect */
 void f_89ce5a4(void); /* yt::CTire::GetForce(yt::STireInput const&) const, for car_phys */
@@ -178,6 +180,7 @@ static struct {
   int view;
   int manual, lever, top_lever; /* lever 0..gears-1, -1 = neutral */
   int traffic_model[CAR_TRAFFIC];
+  int oncomer_model[CAR_ONCOMER]; /* the oncoming lane's cars' models by id (on_oncomer_setup) */
   int has_rival, n_rival;
   int ten_stage, ten_level; /* car_set_ten: the 10-in-a-row's EStage (0: not one) and level */
   int n_ten;
@@ -358,12 +361,15 @@ static void rival_impacts(car_state *c) {
   }
 }
 static float vs_time_km; /* this race's km if it is a versus (the time it starts with, first_frame) */
+static int timer_off;     /* car_set_timer_off */
+void car_set_timer_off(int off) { timer_off = off != 0; }
+int car_timer_off(void) { return timer_off; }
 static unsigned link_gone;
 static uint32_t gone_cnt[CAR_LINK_MACHINES];
 void car_set_versus(int pcb, const car_link_car *others, int n, int ramp, float km, unsigned seed, const car_link_io *io) {
   link_gone = 0;
   lx_reset();
-  P.vs_on = n > 0 && io;
+  P.vs_on = io != NULL; /* (n 0: FREE DRIVE, a versus of this machine alone: the arcade's CSeq runs its traffic and junction votes for one) */
   P.vs_pcb = pcb;
   P.vs_n = n < 0 ? 0 : n > CAR_LINK_MACHINES - 1 ? CAR_LINK_MACHINES - 1 : n;
   for (int i = 0; i < P.vs_n; ++i) P.vs[i] = others[i];
@@ -383,6 +389,15 @@ static void link_gone_step(void);
 static void link_receive(void) {
   if (P.vs_io.receive) P.vs_io.receive(P.vs_io.ctx);
   link_gone_step();
+}
+
+/* FREE DRIVE: the goal moved to km ahead of the car, mid-race (CTimeKeeper's last checkpoint, which the race's distance to go and its goal
+ * check read: Get2DInfoRace's remain is it less CMachine +0x970) */
+void car_goal_ahead(float km) {
+  uint32_t tk = M32(TIME_KEEPER_PTR), m = M32(MACHINE_PTR);
+  if (!tk || !m || (int32_t)M32(tk + TK_COUNT) < 1) return;
+  WF(M32(tk + TK_ODO) + 4u * (M32(tk + TK_COUNT) - 1u), MF(m + 0x970u) + km * 1000000.0f);
+  fprintf(stderr, "free drive: the goal now %.0f km ahead\n", (double)km);
 }
 
 void car_link_drop(int pcb) {
@@ -788,6 +803,34 @@ static int on_other_setup(uint32_t slot, uint32_t type) {
   return 1;
 }
 
+/* clCarDispManager::setupOnComerCar(id, ECarType): a car comes into the oncoming lane (yt::COnComerManager::Drive, which does not look at the answer).
+ * Its model as the arcade picks it: 0x2c the KZH100G, 0x2d the truck, 0x2a the RC2, the rest the NZE121 (0x8950184; clOnComerCarManager's models in
+ * that order, data/othercar/LOD_*, the traffic's own) */
+/* the oncoming cars' headlights (nsCarDispManager::clOnComerCarManager::update 0x89778d0, setupOnComerCar 0x8950184): set up at size 0, they
+ * grow 3.2 / 8 a frame for 8 frames, then follow the player's distance: d / 600 kept to 1 .. 3.2 */
+static struct { int state, count; float s; } ONC_LAMP[CAR_ONCOMER];
+
+static int on_oncomer_setup(uint32_t id, uint32_t type) {
+  if (id < CAR_ONCOMER) {
+    P.oncomer_model[id] = type == 0x2cu ? CAR_TRAFFIC_KZH100G : type == 0x2du ? CAR_TRAFFIC_TRUCK : type == 0x2au ? CAR_TRAFFIC_RC2 : CAR_TRAFFIC_NZE121;
+    ONC_LAMP[id].state = ONC_LAMP[id].count = 0, ONC_LAMP[id].s = 0.0f;
+  }
+  return 1;
+}
+
+static float oncomer_lamp(uint32_t id, float dist) {
+  const float MAX = 3.2f;
+  if (ONC_LAMP[id].state == 0) {
+    ONC_LAMP[id].s += MAX / 8.0f;
+    if (ONC_LAMP[id].s > MAX) ONC_LAMP[id].s = MAX;
+    if (++ONC_LAMP[id].count >= 8) ONC_LAMP[id].s = MAX, ONC_LAMP[id].state = 1;
+  } else {
+    const float s = dist / 600.0f;
+    ONC_LAMP[id].s = s > MAX ? MAX : s < 1.0f ? 1.0f : s;
+  }
+  return ONC_LAMP[id].s;
+}
+
 static void first_frame(car_state *c);
 static int phys_have; /* read_phys has a last frame's velocity to work from */
 
@@ -892,6 +935,7 @@ int car_start(car_state *c, int course, int manual, const car_spec *spec) {
     if (P.ten[i].character >= 0 && P.ten[i].character < 32) W32(RCA(9778fc0) + 4u * (uint32_t)P.ten[i].character, P.ten[i].type);
   rc_on_hook = on_hook;
   rc_on_other_setup = on_other_setup;
+  rc_on_oncomer_setup = on_oncomer_setup;
   /* a time attack with the traffic on, as with the arcade's hidden button held at the course select */
   uint32_t cfg = rc_alloc(0x200);
   W32(cfg + CFG_CAR, P.spec.type);
@@ -937,7 +981,7 @@ int car_start(car_state *c, int course, int manual, const car_spec *spec) {
   rc_on_link_receive = rc_on_link_send = NULL;
   if (P.vs_on) { /* a versus (clRaceThread::initJoin) */
     W32(cfg + CFG_MODE, MODE_BATTLE);
-    W32(cfg + CFG_TA_TRAFFIC, 0u);
+    W32(cfg + CFG_TA_TRAFFIC, 0u); /* (the battle mode's traffic is its own: GetpOtherDisposalConfig's by the cars' power and handling) */
     uint32_t field = rc_alloc(0x40), eramp = M32(M32(JOIN_RAMPS + 4u * (uint32_t)P.vs_ramp) + 8);
     call(f_8992604, 2, field, eramp);
     for (int i = 0; i < 6; ++i) W32(cfg + RACE_FIELD + 4 * i, M32(field + 4 * i));
@@ -963,8 +1007,8 @@ int car_start(car_state *c, int course, int manual, const car_spec *spec) {
     rc_link_rx = rc_alloc(LINK_BUF * CAR_LINK_MACHINES);
     rc_on_link_receive = link_receive;
     rc_on_link_send = link_send;
-    fprintf(stderr, "versus pcb %d place %d others %d ramp %d (ERamp %u): stage %u area %u dist %.0f goal %.0f\n", P.vs_pcb, place,
-            P.vs_n, P.vs_ramp, eramp, M32(cfg + CFG_STAGE), M32(cfg + CFG_AREA), MF(cfg + CFG_DIST), MF(cfg + CFG_GOAL));
+    fprintf(stderr, "versus pcb %d place %d others %d ramp %d (ERamp %u): stage %u area %u dist %.0f goal %.0f, power %d handling %d\n", P.vs_pcb, place,
+            P.vs_n, P.vs_ramp, eramp, M32(cfg + CFG_STAGE), M32(cfg + CFG_AREA), MF(cfg + CFG_DIST), MF(cfg + CFG_GOAL), P.spec.power, P.spec.handling);
   }
   if (P.ten_stage) { /* the 10-in-a-row (clRaceThread::initTen): its level and course's start */
     W32(cfg + CFG_MODE, MODE_TEN_FIGHT);
@@ -1049,6 +1093,7 @@ static void read_se(car_se *s) {
   s->valb = M8(se + 0xa8) != 0, s->valb_vol = MF(se + 0xac);
   s->backfire = M8(se + 0xb0) != 0, s->backfire_vol = MF(se + 0xb4), s->backfire_hz = (float)(int32_t)M32(se + 0xb8);
   s->gyap = M8(se + 0xbc) != 0, s->gyap_vol = MF(se + 0xc0), s->gyap_hz = (float)(int32_t)M32(se + 0xc4);
+  s->rev = M8(se + 0x1d) != 0, s->rev_vol = MF(se + 0x84);
 }
 
 static void read_body(car_state *c) {
@@ -1301,6 +1346,12 @@ static void read_race(car_race *r) {
   }
   P.jct_prev = r->jct_state;
   memcpy(r->jct_line, P.jct_saved, sizeof r->jct_line);
+  { /* (the versus' junction vote, yt::CBranch: its state 1 not yet, 2 crossed, 3 decided; decided early, with no vote, when the goal is at the junction) */
+    static uint32_t was;
+    uint32_t now = M32(0x9813a90u) | (uint32_t)M8(0x9813a88u) << 8; /* (the Export's addresses: CBranch's state and early flag) */
+    if (now != was && M32(0x98138f0u)) fprintf(stderr, "junction vote: state %u%s\n", now & 0xffu, now >> 8 ? " (decided early)" : "");
+    was = now;
+  }
   r->countdown = MF(P.info_race);
   r->time_left = MF(P.info_race + 4);
   r->remain = fmaxf(0.0f, MF(P.info_race + 0xc) * 0.001f);
@@ -1525,6 +1576,35 @@ static void read_traffic(car_state *c) {
   }
 }
 
+/* The oncoming lane's cars (nsCarDispManager::clOnComerCarManager::update, 0x89778d0): each id 0..5 CSeq::GetInfoOnComerDisp says is shown, its
+ * model placed by the matrix it gives (SInfoOnComerDisp is that matrix, COnComerManager::GetInfoDisp's ConvMat). MT3DX_ONCOMER=0: none, for a comparison. */
+static void read_oncomer(car_state *c) {
+  static int on = -1;
+  if (on < 0) on = getenv("MT3DX_ONCOMER") ? atoi(getenv("MT3DX_ONCOMER")) != 0 : 1;
+  c->n_oncomer = 0;
+  for (uint32_t id = 0; on && id < CAR_ONCOMER; ++id) { /* (CSeq::GetInfoOnComerDisp looks for its manager itself: a course without the lane has none) */
+    if (!(call(f_8982630, 2, id, P.disp) & 0xff)) continue;
+    car_traffic *t = &c->oncomer[c->n_oncomer++];
+    t->model = P.oncomer_model[id], t->id = (int)id;
+    memcpy(t->body, VA(P.disp), sizeof t->body);
+    const float dx = t->body[12] - c->body[12], dy = t->body[13] - c->body[13], dz = t->body[14] - c->body[14];
+    t->lamp = oncomer_lamp(id, sqrtf(dx * dx + dy * dy + dz * dz));
+  }
+  { /* MT3DX_ONCDBG=1: how many there are and the nearest, when the count changes (t: the clock since the program started, as MT3DX_SHOT's) */
+    static int logged = -1, dbg = -1;
+    if (dbg < 0) dbg = getenv("MT3DX_ONCDBG") != NULL;
+    if (dbg && c->n_oncomer != logged) {
+      float best = 1e9f, along = 0.0f; /* (the nearest one, m, and how far it is along the car's z axis) */
+      for (int i = 0; i < c->n_oncomer; ++i) {
+        const float dx = c->oncomer[i].body[12] - c->body[12], dz = c->oncomer[i].body[14] - c->body[14], d = sqrtf(dx * dx + dz * dz) * 0.1f;
+        if (d < best) best = d, along = (dx * c->body[8] + dz * c->body[10]) * 0.1f;
+      }
+      logged = c->n_oncomer;
+      fprintf(stderr, "oncoming: t %.2f %d cars, the nearest %.0f m (%.0f m along the car's z)\n", (double)clock() / CLOCKS_PER_SEC, logged, (double)best, (double)along);
+    }
+  }
+}
+
 /* The rivals (CSeq::GetInfoRivalCarDisp, rivals 1..): off the road (out of reach) it says so. */
 static void read_rival(car_state *c) {
   for (int i = 0; i < CAR_RIVALS; ++i) {
@@ -1581,6 +1661,7 @@ float car_movie_start(car_state *c, int id, const car_spec *player, const car_ri
   car_set_rivals(rivals, n);
   rc_on_hook = on_hook;
   rc_on_other_setup = on_other_setup;
+  rc_on_oncomer_setup = on_oncomer_setup;
   P.ten_stage = 0;
   uint32_t rival_type[CAR_RIVALS] = { 0 };
   for (int i = 0; i < P.n_rival; ++i) rival_type[i] = P.rival[i].type;
@@ -1638,7 +1719,7 @@ int car_movie_update(car_state *c, float frame) {
       c->rival_spot[i - 1] = M8(P.disp + 0x146) == 1;
     }
   }
-  c->n_traffic = 0;
+  c->n_traffic = 0, c->n_oncomer = 0;
   return shown;
 }
 
@@ -1737,6 +1818,7 @@ static void first_frame(car_state *c) {
   read_camera(c);
   read_jct_blocks(c);
   read_traffic(c);
+  read_oncomer(c);
   read_rival(c);
 #ifdef WMMT_EGL
   if (getenv("WMMT_TA_GOAL")) { /* test: the checkpoints and the goal (car_start) within this many m */
@@ -1752,6 +1834,7 @@ static void first_frame(car_state *c) {
     WF(RCA(9802a6c), t);
     fprintf(stderr, "versus: %d km, the time to start with %.0f s (the arcade's 360 is for 13)\n", (int)vs_time_km, (double)t);
   }
+  if (timer_off) WF(RCA(9802a6c), 999.0f), fprintf(stderr, "race: TIME LIMIT off: the time held at 999\n");
   read_race(&c->race);
   c->manual = P.manual;
   c->gear = P.manual ? 2 : 1;
@@ -1925,6 +2008,8 @@ void car_update(car_state *c, const car_input *in) {
   /* the arcade frame: the traffic's AI and life, the car, what everything hit, the
    * checkpoints and the time, the sounds' cues */
   call(f_8983f64, 1, P.gin_ptr);
+  /* GAME OPTIONS > TIME LIMIT off (a versus: the host's): the time left held at 999 after each frame, so it reads 999 and never runs out */
+  if (timer_off) WF(RCA(9802a6c), 999.0f);
   /* the headlights' flash: the machine's +0x3b5 (clCarDisp's spot light and flares are on while it is 0; the packet's byte 0x41 is its inverse) is cleared inside the arcade
    * frame, so it is set after it, for the packet (lx_record) and the display (read_body) of this step */
   if (P.vs_race) W8(P.m + 0x3b5u, in->flash ? 1u : 0u), net_set_flash(in->flash);
@@ -1936,6 +2021,7 @@ void car_update(car_state *c, const car_input *in) {
   read_camera(c);
   read_jct_blocks(c);
   read_traffic(c);
+  read_oncomer(c);
   read_rival(c);
   rival_impacts(c);
   read_race(&c->race);

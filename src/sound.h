@@ -49,6 +49,8 @@ void snd_mix(short *out, int frames);
 void snd_set_volume(float master, float car, float sfx);
 /* The engine and exhaust loops' level, and the turbine's, each as a factor of the arcade's (1.0), 0..2. */
 void snd_set_balance(float engine, float turbo);
+/* the rotary engines' rev tone at the rev limit (the arcade's race_se/rx7_rev1): on (the arcade's) or off */
+void snd_set_rev_tone(int on);
 /* The car's sounds (engine, tyres, wall, crashes) off or on, ramped: the 10-in-a-row's transitions. */
 void snd_car_mute(int on);
 

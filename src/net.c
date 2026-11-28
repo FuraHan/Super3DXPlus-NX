@@ -314,7 +314,7 @@ static void got(const unsigned char *b, int len, double now) {
     g.km = p[9];
     g.n = p[10] > NET_PLAYERS ? NET_PLAYERS : p[10];
     g.pcb = p[11];
-    if (g.n < 1 || g.pcb >= g.n || (g.ramp & 0x7f) >= NET_RAMPS || g.km < 1 || g.km > 99) return; /* (the numbers the race indexes with, checked here once; the ramp's top bit is the night zone) */
+    if (g.n < 1 || g.pcb >= g.n || (g.ramp & 0x3f) >= NET_RAMPS || g.km < 1 || g.km > 99) return; /* (the numbers the race indexes with, checked here once; the ramp's top bit is the night zone, bit 6 the host's TIME LIMIT off) */
     if (g.race == N.go.race || g.race == N.race) return; /* said again */
     int at = 12;
     for (int i = 0; i < g.n; ++i) {

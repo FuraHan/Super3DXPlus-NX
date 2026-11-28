@@ -34,7 +34,7 @@ typedef struct {
 
 enum {
   S_ENG0, S_ENG1, S_ENG2, S_ENG3, S_MUF0, S_MUF1, S_MUF2, S_MUF3,
-  S_SLIP, S_WALL, S_TURBIN, S_AIR, S_CRASH1, S_CRASH4, S_VALVE, S_CURSOR, S_SELECT, S_CANCEL, S_START,
+  S_SLIP, S_WALL, S_TURBIN, S_AIR, S_REV, S_CRASH1, S_CRASH4, S_VALVE, S_CURSOR, S_SELECT, S_CANCEL, S_START,
   S_TIME_COUNT, S_TIME_COUNT_LAST, S_TIME_EXTEND, S_FINISH, S_TURN, S_TURN2, S_TURN3, S_START321, S_START_GO, S_FINISH2, S_CUTIN2, S_TUNING_BAR,
   S_RESULT2, S_RESULT_PASS, S_APPROACH2, S_APPROACH3, S_TURN3_CUTIN,
   /* the story movies' shows' others (src/storydemo.h: snd_effect) */
@@ -47,12 +47,13 @@ enum {
   /* the turbo's other two turbines (S_TURBIN by the power tune) and the backfire's two */
   S_TURBIN2, S_TURBIN3, S_BACKFIRE1, S_BACKFIRE2,
   S_APPROACH4, S_APPROACH5, S_TURNING5, S_APPROACH6, S_ODO_COUNT, S_TURNING4, S_ERROR, /* (turning4: a player leaves a versus race; error: one leaves its lobby) approach6: the distance callouts' glint (5 km, 3 km remaining);  approach4: the versus' last stretch alarm; the 10 out run's beep as the rival's line is near (system_se/approach5, 0.3 s) */
+  S_HANABI1, S_HANABI2, /* the fireworks' launch and burst (SE 0x2e, 0x2f: stagefx.c) */
   S_COUNT
 };
 /* every car type's engine and muffler loops (S_ENG0..S_MUF3 point into these) */
 static sample ENGINE_SAMPLES[SOUNDDB_NSETS][8];
 static const sounddb_set *engine_set = &SOUNDDB_SETS[0];
-static const char *EFFECT_FILES[S_COUNT - S_SLIP] = { "slip", "wall", "turbin1", "air1", "crash1", "crash4", "valb1",
+static const char *EFFECT_FILES[S_COUNT - S_SLIP] = { "slip", "wall", "turbin1", "air1", "rx7_rev1", "crash1", "crash4", "valb1",
                                                       "cursor", "select", "cancel", "gamestart",
                                                       "ti_count", "ti_count2", "turning6", "finish1",
                                                       "turning", "turning2", "turning3", "start321", "start_go",
@@ -62,11 +63,12 @@ static const char *EFFECT_FILES[S_COUNT - S_SLIP] = { "slip", "wall", "turbin1",
                                                       "engine_start", "phone2", "rybal_intro", "parts_equip",
                                                       "tuning", "levelup", "jack_up", "jack_down", "tuning1",
                                                       "tuning2", "parts_comp", "rank", "win", "win_bigstar",
-                                                      "turbin2", "turbin3", "backfire1", "backfire2", "approach4", "approach5", "turning5", "approach6", "odo_count", "turning4", "error" };
+                                                      "turbin2", "turbin3", "backfire1", "backfire2", "approach4", "approach5", "turning5", "approach6", "odo_count", "turning4", "error",
+                                                      "hanabi1", "hanabi2" };
 static sample SAMPLES[S_COUNT];
 
-/* Loop voices map 1:1 to the first ten samples; one-shots get their own pool. */
-#define N_LOOP (S_AIR + 1)
+/* Loop voices map 1:1 to the first samples (to S_REV, the rotary's rev tone); one-shots get their own pool. */
+#define N_LOOP (S_REV + 1)
 #define N_SHOT 16
 
 typedef struct {
@@ -124,7 +126,7 @@ int snd_init(const char *data_dir) {
   int missing = 0;
   for (int i = S_SLIP; i < S_COUNT; ++i) {
     snprintf(path, sizeof path, "%s/sound/%s.wav", data_dir, EFFECT_FILES[i - S_SLIP]);
-    if (load_wav(&SAMPLES[i], path) != 0) missing++;
+    if (load_wav(&SAMPLES[i], path) != 0 && i != S_REV) missing++; /* (the rev tone: data converted before it was added has none) */
   }
   for (int k = 0; k < SOUNDDB_NSETS; ++k)
     for (int i = 0; i < 8; ++i) {
@@ -246,6 +248,10 @@ static float loop_pitch(float off) {
 }
 
 static volatile float bal_engine = 1.0f, bal_turbo = 1.0f;
+static int rev_tone = 1;
+#define REV_HZ 22000.0f /* (Mc_Req's SNDFrequencyRev(0x55f0)) */
+#define REV_LEVEL 0.7f /* (the buzzer at 70% of the arcade's level, by request) */
+void snd_set_rev_tone(int on) { rev_tone = on != 0; }
 void snd_set_balance(float engine, float turbo) {
   bal_engine = engine < 0 ? 0 : engine > 2 ? 2 : engine;
   bal_turbo = turbo < 0 ? 0 : turbo > 2 ? 2 : turbo;
@@ -302,6 +308,16 @@ void snd_update(car_state *car, const car_input *in, float dt) {
   LOOPS[S_TURBIN].pitch = loop_pitch(se->turbin_hz);
   LOOPS[S_AIR].vol = 0.73f * se->air_vol;
   LOOPS[S_AIR].pitch = loop_pitch(se->air_hz);
+  /* the rotary's rev tone (Mc_Req: while +0x1d is set, SNDVolumeRev(+0x84 at the air's scale) and SNDFrequencyRev(22000) on loop 5,
+   * race_se/rx7_rev1); off with REV TONE OFF (snd_set_rev_tone) */
+  {
+    static int was;
+    const int on = se->rev && rev_tone;
+    LOOPS[S_REV].vol = on ? bal_engine * 0.73f * REV_LEVEL * se->rev_vol : 0.0f;
+    LOOPS[S_REV].pitch = loop_pitch(REV_HZ);
+    if (on && !was) fprintf(stderr, "sound: rotary rev tone on (level %.2f, rpm %.0f)%s\n", se->rev_vol, car->rpm, SAMPLES[S_REV].n ? "" : " but rx7_rev1.wav is missing: convert the data again");
+    was = on;
+  }
   E.valb_left -= dt;
   if (se->valb && E.valb_left <= 0) {
     play_shot(valb_sample, 0.73f * 0.73f * se->valb_vol, 1.0f);

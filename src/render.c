@@ -2235,6 +2235,7 @@ void render_blend_pass(int on) {
 }
 
 static int sprites_nodepth; /* set around a call by render_sprites_ontop */
+static int sprites_fog;     /* set around a call by render_sprites_over_fogged */
 static void sprites(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p, GLenum src,
                     GLenum dst) {
   static uint16_t idx[6 * RENDER_MAX_SPRITES];
@@ -2250,7 +2251,8 @@ static void sprites(const mat4 *proj, const render_vertex *v, int n_quads, uint3
   glUseProgram(pr->id);
   glUniformMatrix4fv(pr->mvp, 1, GL_FALSE, proj->m);
   glUniform3f(pr->eye, 0, 0, 0);
-  glUniform2f(pr->fog, 1e9f, 1e8f);
+  if (sprites_fog) glUniform3fv(pr->fog_color, 1, p->fog_color), glUniform2f(pr->fog, p->fog_far, p->fog_near); /* (the eye at 0: view space) */
+  else glUniform2f(pr->fog, 1e9f, 1e8f);
   glUniform2f(pr->uv_off, 0, 0);
   glUniform3f(pr->grade, 1.0f, 1.0f, 1.0f); /* (the lamps, sparks and mirror as they are) */
   glDisable(GL_CULL_FACE);
@@ -2272,12 +2274,20 @@ static void sprites(const mat4 *proj, const render_vertex *v, int n_quads, uint3
   p->draws++;
 }
 
+uint32_t render_white_tex(void) { return white_tex; }
+
 void render_sprites(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p) {
   sprites(proj, v, n_quads, tex, p, GL_SRC_ALPHA, GL_ONE);
 }
 
 void render_sprites_over(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p) {
   sprites(proj, v, n_quads, tex, p, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+void render_sprites_over_fogged(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p) {
+  sprites_fog = 1;
+  sprites(proj, v, n_quads, tex, p, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  sprites_fog = 0;
 }
 
 void render_sprites_by_colour(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p) {

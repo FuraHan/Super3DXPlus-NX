@@ -5,6 +5,12 @@
 #ifndef MENU_H
 #define MENU_H
 
+/* the Windows player's GRAPHICS API (DEBUG OPTIONS): ANGLE over Vulkan (Direct3D 11 where Vulkan does not start), ANGLE over Direct3D 11, the driver's own
+ * OpenGL ES; and its FRAME PACING: the hold only where the swap does not wait for the screen, the hold always, a wait for the GPU after each swap, a cap
+ * a few frames under the refresh with no vsync (a G-Sync / FreeSync screen) */
+enum { MENU_PC_API_VULKAN, MENU_PC_API_D3D11, MENU_PC_API_OPENGL, MENU_PC_APIS };
+enum { MENU_PC_PACE_AUTO, MENU_PC_PACE_HOLD, MENU_PC_PACE_GPU_WAIT, MENU_PC_PACE_VRR_CAP, MENU_PC_PACES };
+
 #define MENU_VS_PLAYERS 4
 #define MENU_VS_FOUND 4
 /* the dress-up GET screens a race can bring (a 10-in-a-row run: a part a rival beaten) */
@@ -27,8 +33,10 @@ typedef struct {
  * the YES and NO cards of the time zone select's spin box) in a box over the race. */
 typedef struct {
   int open;        /* frames since it opened, 0 = closed */
-  int sel;         /* the card at rest: 0 YES (back to the race), 1 NO (back to the menus) */
-  int slide;       /* frames left of the slide over to the other card */
+  int sel;         /* the disc chosen: 0 CONTINUE (back to the race), 1 RESTART (the race again), 2 EXIT (back to the menus) */
+  int no_restart;  /* a versus: no RESTART */
+  int slide;       /* frames left of the row's slide from the disc chosen before (from) to sel */
+  int from;
   int card_t;      /* frames since the card came to rest */
   int go;          /* the slide ends in deciding the other card (it was tapped) */
   int deciding;    /* frames left of the decided card, then of the fade out (YES) or to white (NO) */
@@ -77,7 +85,7 @@ typedef struct {
 
 /* The time attack ranking, the machine's (every save's runs): per course (the time attack slot, 0..14) the best runs, fastest first,
  * for the attract loop's ranking screen, the result's place and the console's RECORD TIME. */
-#define PORT_VERSION "1.0.0" /* the release's version, shown on the INFORMATION screen (and in CHANGELOG.md's heading) */
+#define PORT_VERSION "1.1.0" /* the release's version, shown on the INFORMATION screen (and in CHANGELOG.md's heading) */
 #define MENU_RANK_COURSES 15
 #define MENU_RANK_KEEP 30
 typedef struct {
@@ -117,6 +125,8 @@ typedef struct {
   int rum_row;  /* the vibration screen's row */
   int disp_row; /* the display options screen's row (MENU_DISPLAY, PC) */
   int gfx_row;  /* the graphics screen's row (MENU_GRAPHICS) */
+  int rev_tone_on; /* ROTARY BUZZER (options screen, saved, on by default): the rotary cars' rev limit tone (snd_set_rev_tone) */
+  int timer_on;  /* TIME LIMIT (options screen, saved, on by default): off holds a race's time at 999 (car_set_timer_off); the versus host's goes to all */
   int smooth_on; /* SMOOTH MOTION (graphics screen, saved, on by default): a race is drawn between the physics' steps where the display needs it (app.c want_smooth) */
   int fps_row, lock60; /* Android's 60 FPS LOCK row in the graphics screen (fps_row, set by the app), and the switch (saved): asks the system for a 60 Hz screen */
   int net_row, net_ping, net_log, net_act; /* the network options screen (MENU_NETWORK): its row, PING ON THE HUD, DETAILED NET LOG (both saved), and the action it asks of the platform */
@@ -223,6 +233,13 @@ typedef struct {
    * the next start) */
   int ctl_touch; /* the last input was a touch (menu_touch) and not a pad or key (menu_action): the CONTROLS screen shows the touch controls */
   int loader_row, loader_on; /* the macOS player's BACKGROUND LOADING row (loader_row, app_loader_row) and the switch (saved; read by main_sdl.c at the start) */
+  /* the Windows player's debug rows (pc_row, app_pc_row): GRAPHICS API (MENU_PC_API_*, from the next start), FRAME PACING (MENU_PC_PACE_*) and the
+   * FRAME TIMING LOG switch (saved on the option file's "pcgfx" line; read by main_sdl.c at the start, app_pc_pref) */
+  int pc_row, pc_api, pc_pace, pc_log;
+  int center_tach; /* the touch controls' CENTER TACH (saved, off by default: hud.h center_tach, issue 63) */
+  int trail_on; /* TAIL LIGHT TRAILS (GRAPHICS, saved, on by default: the arcade's CTailLampTrail, trail.c) */
+  int view_far; /* DRAW DISTANCE's step (MENU_FAR_K) */
+  int aniso, aniso_row; /* (ANISOTROPIC FILTERING's step: 0 off, 1 2X, 2 4X, 3 8X, 4 16X, MENU_ANISO; its row where the player filters that way: app_console) */
   int aa_mode, rscale; /* (ANTI-ALIASING 0 off, 1 2X, 2 4X; RESOLUTION SCALE's step 0..6, MENU_RSCALE) */
   int hq_rows, hd_tex, bloom_on, ssao_on, wet_on, paint_on, aa4, milage_on; /* (paint_on: the paint's clear coat, now the REFLECTION row's, over_on) */
   /* and on an iPad (res_row, set by the app), the screen's resolution: 1024x768 (0) or the
@@ -461,6 +478,8 @@ typedef struct {
     unsigned char mismatch[MENU_VS_PLAYERS]; /* a player on another build (app.c VS_BUILD): no start with one */
     int ready, auto_ready;  /* this player is ready for the next round (a click each round; the host's START waits for every other player), and clicks it by itself (AUTO READY, saved) */
     unsigned char ready_of[MENU_VS_PLAYERS]; /* each player's, from its status */
+    int free; /* FREE DRIVE (hidden, experimental): this machine's own versus game, started at once, 99 km (app.c vs_menu) */
+    int away; /* out of the lobby, still in its game: 1 CHANGE CAR (the garage's cars, no new one), 2 CUSTOMIZE CAR (no delete); NOT READY meanwhile, back to the lobby after */
     int racing[MENU_VS_PLAYERS];
     int ramp, km;        /* the host's choice (the others: the last race's) */
     int last_place, last_n; /* the last race's place of how many (0 none) */
@@ -546,6 +565,11 @@ enum { MENU_MOVIE, MENU_TITLE, MENU_RANKING, MENU_LOGO, MENU_PROLOGUE, MENU_STAR
        MENU_CARD, MENU_LVUP, MENU_ST_EFF, MENU_TG_WHEEL, MENU_TG_SELECT, MENU_TG_MAKER, MENU_NAME,
        MENU_TG_VINYL, MENU_VS, MENU_VS_SEL, MENU_VS_AREA, MENU_VS_MATCH, MENU_SHOGO, MENU_VS_STAR, MENU_INFO, MENU_LAYOUT, MENU_POEM, MENU_BONUS, MENU_CARDSET, MENU_BINDINGS, MENU_HUDOPT, MENU_VOLUME, MENU_PORTINFO, MENU_RUMBLE, MENU_MILAGE, MENU_DISPLAY, MENU_NETWORK, MENU_GRAPHICS };
 enum { MENU_GAME_STORY, MENU_GAME_TEN, MENU_GAME_TA, MENU_GAME_VS };
+/* ANISOTROPIC FILTERING's steps as the degree asked for (render_aniso: 1 off) */
+static const int MENU_ANISO[5] = { 1, 2, 4, 8, 16 };
+/* DRAW DISTANCE's steps (GRAPHICS, saved): the draw ranges and the far plane times these (0, the arcade's, by default) */
+#define MENU_FAR_STEPS 3
+static const float MENU_FAR_K[MENU_FAR_STEPS] = { 1.0f, 1.6f, 2.5f };
 
 /* The cars the car select shows in 3D this frame (the carousel, or the colour turntable),
  * with the arcade's menu camera. Units and axes are the race's (0.1 m, +y up). */
@@ -650,12 +674,16 @@ int menu_ten_course(const menu_state *m);
 int menu_ten_stage(const menu_state *m);
 /* Open the pause menu over the race. */
 void menu_pause_open(menu_state *m);
+/* (a test: choice k decided at once) */
+void menu_pause_choose(menu_state *m, int k);
+void menu_pause_select(menu_state *m, int k);
 int menu_exit_requested(const menu_state *m);
-/* Advance it by dt seconds: MENU_PAUSED while it is up, MENU_RESUME once YES is decided
- * and the box has faded, MENU_LEAVE once NO is decided and the screen is white. Then the
+/* Advance it by dt seconds: MENU_PAUSED while it is up, MENU_RESUME once CONTINUE is decided
+ * and the box has faded, MENU_RESTART once RESTART is and the screen is black (app.c starts the race
+ * over), MENU_LEAVE once EXIT is decided and the screen is white. Then the
  * menus are back on the race's last menu, the time zone and BGM select, coming out of
  * the white. */
-enum { MENU_PAUSED, MENU_RESUME, MENU_LEAVE };
+enum { MENU_PAUSED, MENU_RESUME, MENU_LEAVE, MENU_RESTART };
 int menu_pause_update(menu_state *m, float dt);
 /* Draws it over the race (needs no 3D). */
 void menu_pause_draw(const menu_state *m);
@@ -720,6 +748,9 @@ enum { MENU_VS_DAY = 64, MENU_VS_DAY_VOTED = 66, MENU_VS_DAY_FINAL = 68, MENU_VS
 /* a status of the time zone vote's (the host's tells the others the vote is on) */
 #define MENU_VS_IN_DAY(st) (((st) >= MENU_VS_DAY && (st) < MENU_VS_LOADED) || ((st) >= MENU_VS_DAY_OMAKASE && (st) < MENU_VS_DAY_OMAKASE + 2))
 int menu_vs_status(const menu_state *m);
+/* (tests) the lobby's CHANGE CAR (1) or CUSTOMIZE CAR (2) entered, and left (CHANGE CAR: garage car pick 1.., 0 the same car) */
+void menu_vs_away(menu_state *m, int kind);
+void menu_vs_away_done(menu_state *m, int pick);
 /* the HP screen after the course and the zone are decided */
 void menu_vs_tune_open(menu_state *m);
 void menu_vs_tune_close(menu_state *m);

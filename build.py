@@ -36,7 +36,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(ROOT, ".super3dx")  # downloaded toolchain pieces (git-ignored)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from setupkit import ask, yes, step, run_logged, explain_failure, find_game, browse_folder, ISSUES  # noqa: E402  (the guided setups' shared helpers)
+from setupkit import ask, yes, step, run_logged, explain_failure, find_game, game_from, browse_folder, ISSUES  # noqa: E402  (the guided setups' shared helpers)
 SDL_VER = "2.30.9"
 ZIG_VER = "0.17.1"
 ZIG = {  # (url, sha256) from ziglang.org/download/index.json
@@ -47,7 +47,7 @@ ZIG = {  # (url, sha256) from ziglang.org/download/index.json
     "aarch64-macos": ("https://ziglang.org/download/%s/zig-aarch64-macos-%s.tar.xz" % (ZIG_VER, ZIG_VER), "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"),
 }
 SRCS = ("platform/sdl2/main_sdl.c platform/sdl2/wheel.c platform/sdl2/bgm.c platform/sdl2/movie.c src/app.c src/render.c src/hud.c src/car.c src/collide.c src/sound.c "
-        "src/anm.c src/menu.c src/bind.c src/lights.c src/spark.c src/haptic.c src/ffb.c src/net.c src/vs_host.c src/nat.c src/title.c src/phys/rc_runtime.c").split()
+        "src/anm.c src/menu.c src/bind.c src/lights.c src/spark.c src/stagefx.c src/trail.c src/haptic.c src/ffb.c src/net.c src/vs_host.c src/nat.c src/title.c src/phys/rc_runtime.c").split()
 GENERATED = ["src/phys/phys_rc.c", "src/phys/rc_addr.h", "src/cardb.h"]
 
 
@@ -168,7 +168,7 @@ def setup_sdl2():
     say("SDL2 (mingw):", sdl2_mingw())
 
 
-ANGLE_DLLS = ["libEGL.dll", "libGLESv2.dll"]
+ANGLE_DLLS = ["libEGL.dll", "libGLESv2.dll", "vulkan-1.dll"]  # (vulkan-1.dll: ANGLE over Vulkan loads it only from the program's folder)
 
 
 def sdl2_mingw():
@@ -814,7 +814,7 @@ def wizard(folder, opt, jobs, full=False):
     # 2 ------------------------------------------------------------------------------------------------------------
     step(2, total, "find your copy of the game")
     say("I need the folder that holds your copy of the game: it has a file called `main` and a folder called `data` inside.")
-    game = find_game(folder) if folder else None
+    game = game_from(folder) if folder else None
     if not game and not folder:
         for g in last_game()[:1]:  # (asked once: the same copy of the game as the last build)
             say("Your last build here used this game folder:\n    " + g)
@@ -830,7 +830,7 @@ def wizard(folder, opt, jobs, full=False):
         folder = a or browse_folder()
         if not folder:
             continue
-        game = find_game(folder)
+        game = game_from(folder)  # (a ZIP of the game: extracted after asking, issue 62)
     md5 = hashlib.md5(open(os.path.join(game, "main"), "rb").read()).hexdigest()
     region = KNOWN.get(md5)
     say("\nGame folder: " + game)

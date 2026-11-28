@@ -217,6 +217,7 @@ def gen(arcade, phys):
     print("story and 10-in-a-row...")
     run("tools/rivaldb.py", main, os.path.join(d, "characar"))
     run("tools/halodb.py", main, d)
+    run("tools/traildb.py", main, d)
     for t in ("partdb", "storysel", "storyinfo", "storymovie", "storypre", "storydemo"):
         run("tools/%s.py" % t, main)
     run("tools/storycity.py", main, os.path.join(d, "carconfig", "ytConfigStory.txt"))
@@ -237,6 +238,7 @@ def gen(arcade, phys):
         run("tools/stage/pack_mini.py", view, "data/minicourse.wpk", "src/minicourse.h")
     if os.path.isdir(os.path.join(d, "effect")):
         run("tools/stage/pack_aura.py", view, "data/aura.wpk")
+        run("tools/stage/pack_stagefx.py", view, "data", "src/stagefxdb.h")  # (the planes, trains, airships and boats going by; data/stagefx/)
     print("  tools/stage/barricades.py main > tools/stage/barricades.txt")
     with open(os.path.join(ROOT, "tools", "stage", "barricades.txt"), "w", encoding="utf-8", newline="\n") as f:
         sh(PY, "tools/stage/barricades.py", main, env=env, stdout=f)
@@ -389,7 +391,7 @@ def prepare_sound(ctx):
     for f in os.listdir(os.path.join(src, "engine")):
         if f.endswith(".wav"):
             copy_wav(os.path.join(src, "engine", f), os.path.join(out, "engine", f))
-    race = ("slip wall crash1 crash4 valb1 valb2 valb3 gyap phone2 turbin1 turbin2 turbin3 air1 backfire1 backfire2").split()
+    race = ("slip wall crash1 crash4 valb1 valb2 valb3 gyap phone2 turbin1 turbin2 turbin3 air1 backfire1 backfire2 hanabi1 hanabi2 rx7_rev1").split()
     system = ("cursor select cancel gamestart ti_count ti_count2 turning6 finish1 turning turning2 turning3 start321 start_go finish2 cutin2 "
               "tuning_bar result2 result_pass approach2 approach3 turning3_cutin door_open door_close engine_start rybal_intro parts_equip tuning "
               "levelup jack_up jack_down tuning1 tuning2 parts_comp rank win win_bigstar approach5 approach4 approach6 turning5 odo_count turning4 error").split()

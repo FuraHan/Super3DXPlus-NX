@@ -388,10 +388,14 @@ typedef struct {
  * the end of the frame's drawing; p's fog is set back afterwards. */
 #define RENDER_MAX_SPRITES 4096
 void render_sprites(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p);
+/* a 1 x 1 white texture (for sprites drawn by their vertex colour alone: the tail lamp trails) */
+uint32_t render_white_tex(void);
 /* the same added by their own colour (glBlendFunc(GL_SRC_COLOR, GL_ONE): clCarSpotLight's) */
 void render_sprites_by_colour(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p);
 /* the same blended over what is there by their alpha (the tyre marks) */
 void render_sprites_over(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p);
+/* the same, fogged as the scene is (the world's own things drawn this way: the factory smoke) */
+void render_sprites_over_fogged(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p);
 void render_sprites_ontop(const mat4 *proj, const render_vertex *v, int n_quads, uint32_t tex, render_params *p);
 
 #endif

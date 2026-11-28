@@ -22,6 +22,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -525,7 +526,21 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
   /* the pad's rumble (haptic.c: low = the strong motor, high = the weak one, 0..1; the game thread repeats it every 80 ms while it is on, so each
    * call lasts 120 ms and 0 stops it): the game pads' own vibrators (a pad with two motors gets one each, the Retroid's built-in controller
    * too, as Android lists it), or the phone's vibrator when no pad has one */
+  /* (on a thread of its own: the calls to the input and vibrator services took up to 11 ms on the Retroid, on the game thread a frame late) */
+  private Handler rumbleHandler;
+
   void rumble(final float lo, final float hi) {
+    synchronized (this) {
+      if (rumbleHandler == null) {
+        HandlerThread t = new HandlerThread("rumble");
+        t.start();
+        rumbleHandler = new Handler(t.getLooper());
+      }
+    }
+    rumbleHandler.post(() -> rumbleNow(lo, hi));
+  }
+
+  private void rumbleNow(final float lo, final float hi) {
     try {
       boolean on = lo > 0.0f || hi > 0.0f;
       boolean any = false;

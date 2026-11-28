@@ -43,6 +43,8 @@
 #include "hud.h"
 #include "lights.h"
 #include "spark.h"
+#include "stagefx.h"
+#include "trail.h"
 #include "mathx.h"
 #include "menu.h"
 #include "minicourse.h"
@@ -360,6 +362,11 @@ static struct {
   /* the race loaded: frames waited for the others', the machines (by PCB) seen loaded */
   int vs_wait, vs_seen_loaded;
   net_go vs_go;
+  int vs_timer_off; /* the versus host's TIME LIMIT off (its GO's ramp, bit 6) */
+  float range_base[3]; /* the maps' draw ranges for this player (render_params.range) at DRAW DISTANCE's ARCADE */
+  float view_far;      /* the race view's far plane (20000, the arcade's, times DRAW DISTANCE's MENU_FAR_K) */
+  int restart;      /* the pause menu's RESTART: menu_frame starts the race again without the menus */
+  int bgm_gap;      /* frames app_bgm gives no song (a restart: the race's song from its start) */
   int vs_race;
   int vs_song;      /* the host's: its song for everyone's race */
   int vs_closed;    /* a race's frames since the host closed the game (or went quiet): its notice */
@@ -1344,6 +1351,25 @@ int app_loader_pref(const char *dir) {
   return on;
 }
 
+/* the Windows player's GRAPHICS API, FRAME PACING and FRAME TIMING LOG, read before the game starts: dir/option's "pcgfx" line, the defaults
+ * (Vulkan, auto, off) if there is none */
+void app_pc_pref(const char *dir, int out[3]) {
+  char path[1100], line[512];
+  out[0] = MENU_PC_API_VULKAN, out[1] = MENU_PC_PACE_AUTO, out[2] = 0;
+  snprintf(path, sizeof path, "%s/option", dir);
+  FILE *f = fopen(path, "r");
+  if (!f) return;
+  while (fgets(line, sizeof line, f)) {
+    int v[3];
+    if (sscanf(line, "pcgfx %d %d %d", &v[0], &v[1], &v[2]) == 3) {
+      out[0] = v[0] >= 0 && v[0] < MENU_PC_APIS ? v[0] : MENU_PC_API_VULKAN;
+      out[1] = v[1] >= 0 && v[1] < MENU_PC_PACES ? v[1] : MENU_PC_PACE_AUTO;
+      out[2] = v[2] != 0;
+    }
+  }
+  fclose(f);
+}
+
 /* save_dir/option's "gfx2" line (ANTI-ALIASING 0 off, 1 2X, 2 4X; the RESOLUTION SCALE step), or the defaults of a file without it: 2X, full size (the 4X of the older option line counts) */
 static void options_peek_gfx2(int *aa, int *rs) {
   char path[1100], line[512];
@@ -1466,6 +1492,24 @@ static int options_load(void) {
   int g2[2] = { -1, 6 }; /* (ANTI-ALIASING's three steps and the RESOLUTION SCALE's, after it: a file from before has the 2X / 4X the option line says, and the full size) */
   int have_g2 = n >= 3 && fscanf(f, " gfx2 %d %d", &g2[0], &g2[1]) == 2;
   if (n >= 3 && fscanf(f, " loader %d", &ld) == 1) G.menu.loader_on = ld != 0;
+  int pc[3]; /* (the Windows player's GRAPHICS API, FRAME PACING and FRAME TIMING LOG, after it: a file from before has the defaults) */
+  if (n >= 3 && fscanf(f, " pcgfx %d %d %d", &pc[0], &pc[1], &pc[2]) == 3) {
+    G.menu.pc_api = pc[0] >= 0 && pc[0] < MENU_PC_APIS ? pc[0] : MENU_PC_API_VULKAN;
+    G.menu.pc_pace = pc[1] >= 0 && pc[1] < MENU_PC_PACES ? pc[1] : MENU_PC_PACE_AUTO;
+    G.menu.pc_log = pc[2] != 0;
+  }
+  int tl = 1; /* (TIME LIMIT, after it: on unless the file says off) */
+  if (n >= 3 && fscanf(f, " timer %d", &tl) == 1) G.menu.timer_on = tl != 0;
+  int an = -1; /* (ANISOTROPIC FILTERING, after it: a file from before keeps save_dir/graphics's aniso, 16 without one) */
+  if (n >= 3 && fscanf(f, " aniso %d", &an) == 1 && an >= 0 && an <= 4) G.menu.aniso = an;
+  int rt = 1; /* (ROTARY BUZZER, after it: on unless the file says off) */
+  if (n >= 3 && fscanf(f, " rotary %d", &rt) == 1) G.menu.rev_tone_on = rt != 0;
+  int vf = 0; /* (DRAW DISTANCE, after it: the arcade's unless the file says farther) */
+  if (n >= 3 && fscanf(f, " farview %d", &vf) == 1 && vf >= 0 && vf < MENU_FAR_STEPS) G.menu.view_far = vf;
+  int tr = 1; /* (TAIL LIGHT TRAILS, after it: on unless the file says off) */
+  if (n >= 3 && fscanf(f, " trails %d", &tr) == 1) G.menu.trail_on = tr != 0;
+  int ct = 0; /* (CENTER TACH, after it: off unless the file says on) */
+  if (n >= 3 && fscanf(f, " centertach %d", &ct) == 1) G.menu.center_tach = ct != 0;
   fclose(f);
   if (n < 3) return 0;
   G.menu.aa_mode = have_g2 && g2[0] >= 0 && g2[0] <= 2 ? g2[0] : hq[5] ? 2 : 1;
@@ -1508,6 +1552,13 @@ static void options_save(void) {
     now[72 + (g - 3) * 3] = G.menu.key_k[g], now[73 + (g - 3) * 3] = G.menu.key_dx[g], now[74 + (g - 3) * 3] = G.menu.key_dy[g];
   now[78] = G.menu.lock60, now[79] = G.menu.smooth_on, now[80] = G.menu.key_alpha;
   now[81] = G.menu.aa_mode, now[82] = G.menu.rscale, now[83] = G.menu.loader_on;
+  now[84] = G.menu.pc_api, now[85] = G.menu.pc_pace, now[86] = G.menu.pc_log;
+  now[87] = G.menu.timer_on;
+  now[88] = G.menu.aniso;
+  now[89] = G.menu.rev_tone_on;
+  now[90] = G.menu.view_far;
+  now[91] = G.menu.trail_on;
+  now[92] = G.menu.center_tach;
   now[12] = G.menu.aa_mode == 2; /* (the option line's 4X, as it was) */
   if (G.options_global && !memcmp(now, last, sizeof now)) return;
   char path[1100];
@@ -1546,6 +1597,13 @@ static void options_save(void) {
   fprintf(f, "touchalpha %d\n", now[80]);
   fprintf(f, "gfx2 %d %d\n", now[81], now[82]);
   fprintf(f, "loader %d\n", now[83]);
+  fprintf(f, "pcgfx %d %d %d\n", now[84], now[85], now[86]);
+  fprintf(f, "timer %d\n", now[87]);
+  fprintf(f, "aniso %d\n", now[88]);
+  fprintf(f, "rotary %d\n", now[89]);
+  fprintf(f, "farview %d\n", now[90]);
+  fprintf(f, "trails %d\n", now[91]);
+  fprintf(f, "centertach %d\n", now[92]);
   fclose(f);
   memcpy(last, now, sizeof last);
   G.options_global = 1;
@@ -2139,6 +2197,7 @@ int app_init(const char *data_dir, int fb_width, int fb_height, float screen_w, 
   snprintf(path, sizeof path, "%s/aura.wpk", data_dir);
   if (wpk_load(&G.aura, path) == 0) G.aura.two_sided = 1;
   else fprintf(stderr, "no %s, no aura round the car\n", path);
+  stagefx_init(data_dir); /* (the planes, trains, airships and boats going by: data/stagefx/) */
   static const char *const TRAFFIC_FILE[CAR_TRAFFIC_MODELS] = { "nze121", "kzh100g", "truck", "rc2" };
   for (int k = 0; k < CAR_TRAFFIC_MODELS; ++k) {
     snprintf(path, sizeof path, "%s/traffic/%s.wpk", data_dir, TRAFFIC_FILE[k]);
@@ -2173,6 +2232,8 @@ int app_init(const char *data_dir, int fb_width, int fb_height, float screen_w, 
     G.rp.range[WPK_SHORT] = 12000.0f;
     G.rp.range[WPK_LONG] = 18000.0f;
   }
+  memcpy(G.range_base, G.rp.range, sizeof G.range_base); /* (DRAW DISTANCE scales these at a race's start) */
+  G.view_far = 20000.0f;
   if (anm_load(data_dir) != 0) {
     snprintf(G.error, sizeof G.error, "cannot load %s/menu.bin", data_dir);
     return -1;
@@ -2180,7 +2241,11 @@ int app_init(const char *data_dir, int fb_width, int fb_height, float screen_w, 
   menu_init(&G.menu);
   ranking_load(); /* the machine time attack ranking (save_dir/ranking) */
   save_open();
+  for (int k = 4; k >= 0; --k) /* (ANISOTROPIC FILTERING's default: save_dir/graphics's aniso, the nearest step at or under it) */
+    if (MENU_ANISO[k] <= G.aniso) { G.menu.aniso = k; break; }
   G.options_global = options_load();
+  G.menu.aniso_row = G.console;
+  if (getenv("MT3DX_TIMER")) G.menu.timer_on = atoi(getenv("MT3DX_TIMER")) != 0; /* (a test: TIME LIMIT for this run, 0 off) */
   if (getenv("MT3DX_STORY_TEST")) G.menu.story_test = atoi(getenv("MT3DX_STORY_TEST")) % 11;
   G.menu.hq_rows = G.hq_on;
   G.menu.res_row = !G.hq_on && !G.console; /* (an iPad's, an iPhone's: res_phone) */
@@ -2243,6 +2308,9 @@ void app_set_fullscreen(int on) {
 void app_toggle_fullscreen(void) { app_set_fullscreen(!G.menu.fullscreen); }
 void app_window_row(int on) { G.menu.win_row = on != 0; }
 void app_loader_row(int on) { G.menu.loader_row = on != 0; }
+void app_pc_row(int on) { G.menu.pc_row = on != 0; }
+int app_pc_pace(void) { return G.menu.pc_pace; }
+int app_pc_log(void) { return G.menu.pc_log; }
 void app_firewall_row(int on) { G.menu.fw_row = on != 0; }
 void app_frame_lock_row(int on) { G.menu.fps_row = on != 0; }
 int app_frame_lock(void) { return G.menu.fps_row && G.menu.lock60; }
@@ -2361,6 +2429,7 @@ static void hud_options(void) {
   G.hud.steer_mode = G.menu.gyro;
   G.hud.gyro = G.menu.gyro == HUD_STEER_GYRO;
   G.hud.slide = G.menu.pedal_slide;
+  G.hud.center_tach = G.menu.center_tach;
   G.hud.tilt = G.tilt;
   G.hud.key_alpha = 0.1f * (float)(G.menu.key_alpha < 1 ? 1 : G.menu.key_alpha > 10 ? 10 : G.menu.key_alpha);
   G.hud.full = (50.0f - (float)(G.menu.gyro_sens - 1) * (35.0f / 9.0f)) * 0.0174533f;
@@ -2411,6 +2480,10 @@ static int ten_music(void) { return !G.in_menu && G.n_ten && !G.menu.finish && G
 static int ten_row(void) { return G.menu.ten_set >= 0 && G.menu.ten_set < 5 ? G.menu.ten_set : G.menu.ten_level % 5; }
 
 const char *app_bgm(void) {
+  if (G.bgm_gap > 0) { /* (a restarted race: a frame of none, so its song starts over from its beginning) */
+    G.bgm_gap--;
+    return NULL;
+  }
   if (ten_music() && G.menu.ten_set == 5) return NULL; /* (NO BGM picked) */
   if (ten_music() && !G.ten_bgm_off) return TEN_LOOP[ten_row()][0]; /* (the loop it starts on) */
   return !G.in_menu && G.ten_bgm_off && !G.menu.finish ? NULL : menu_bgm(&G.menu, !G.in_menu);
@@ -3654,6 +3727,7 @@ static int tuned_muffler(int pack, int power, int handling) {
 #define TYRE_TREAD 2.2f
 static void effects_reset(void) {
   spark_reset();
+  trail_reset();
   junction_reset();
   for (int k = 0; k < SPARK_CARS; ++k) spark_tyre(k, G.car.tyre_radius[k], TYRE_TREAD);
   /* the backfire's exhausts: the player's car as it is dressed, the rivals' by their pack (a
@@ -3764,7 +3838,7 @@ static void movie_close(void) {
  * what both ends must compute alike for a race to stay in sync (the physics and car code the packets feed, the start, the track and ramp choice). A look,
  * a menu, an option, a fix that stays on one machine does not touch it. Bump it by one in the commit that makes such a change, and say why in the log
  * of docs/VERSUS.md "Protocol versions". The static asserts below hold the wire's own numbers: one that fails means the wire changed, so bump this. */
-#define VS_BUILD 172
+#define VS_BUILD 173
 /* and the car's special colour (menu ccolor: 0 its own) */
 #define VS_PROFILE_CC 21
 #define VS_PROFILE 22
@@ -4214,16 +4288,18 @@ static void vs_tune(menu_state *m, const net_lobby *l, double now) {
     if (i != l->me) all &= l->player[i].status >= MENU_VS_TUNED && l->player[i].status < MENU_VS_TUNED + 2;
   if ((all || now - G.vs_tune_at > VS_TUNE_LIMIT) && now - G.vs_day_started >= 2.0) {
     G.vs_day_started = now;
-    net_start(m->vs.ramp | m->vs.day_final << 7, m->vs.km, G.vs_song);
+    net_start(m->vs.ramp | m->vs.day_final << 7 | (m->timer_on && !m->vs.free ? 0 : 1) << 6, m->vs.km, G.vs_song); /* (bit 6: the host's TIME LIMIT off) */
   }
 }
 
+static int vsaway_done; /* (the MT3DX_VSAWAY test's trip is over) */
 static void vs_menu(void) {
   menu_state *m = &G.menu;
   double now = now_ms() * 1e-3;
   char name[NET_NAME + 1];
   vs_name(name, sizeof name);
-  if (m->screen != MENU_VS && m->screen != MENU_VS_AREA && m->screen != MENU_VS_MATCH && m->screen != MENU_VS_STAR &&
+  if (m->vs.away) m->vs.ready = 0; /* (out at the lobby's CHANGE CAR or CUSTOMIZE CAR: the game kept, NOT READY till back) */
+  if (m->screen != MENU_VS && m->screen != MENU_VS_AREA && m->screen != MENU_VS_MATCH && m->screen != MENU_VS_STAR && !m->vs.away &&
       !(m->screen == MENU_BGM && m->vs.day) && !(m->screen == MENU_SETTING && m->vs.tuning)) { /* left the screen */
     m->vs.tuning = m->vs.tuned = 0;
     if (net_is_open() || vs_host_is_open() || m->vs.n_found) vs_off();
@@ -4243,7 +4319,33 @@ static void vs_menu(void) {
       else if (m->vs.n_found > 0) m->vs.join = 1;
     }
     if (!strncmp(a, "host", 4) && m->vs.state == MENU_VS_LOBBY && !m->vs.area_go && m->vs.n >= (a[4] == ':' ? atoi(a + 5) : 2) && tick > 400) m->vs.start = 1; /* (the test players ready themselves, below) */
-    if (!strncmp(a, "join", 4) && m->vs.state == MENU_VS_LOBBY && !getenv("MT3DX_NOREADY")) m->vs.ready = 1;
+    if (!strncmp(a, "join", 4) && m->vs.state == MENU_VS_LOBBY && !getenv("MT3DX_NOREADY") && (!getenv("MT3DX_VSAWAY") || vsaway_done)) m->vs.ready = 1;
+  }
+  if (getenv("MT3DX_VSAWAY")) { /* test: MT3DX_VSAWAY=<1 CHANGE CAR | 2 CUSTOMIZE CAR>:<s in the lobby>:<s away>[:<garage car 1..>]: once, from the lobby and back
+                                * (MT3DX_VSAUTO=join readies only after it) */
+    static double in_at, away_at;
+    int done = vsaway_done;
+    int kind = 0, pick = 0;
+    double at = 0, len = 0;
+    sscanf(getenv("MT3DX_VSAWAY"), "%d:%lf:%lf:%d", &kind, &at, &len, &pick);
+    if (!done && !m->vs.away && m->vs.state == MENU_VS_LOBBY && m->screen == MENU_VS) {
+      if (!in_at) in_at = now;
+      if (now - in_at >= at) menu_vs_away(m, kind), away_at = now;
+    } else if (!done && m->vs.away && now - away_at >= len) {
+      menu_vs_away_done(m, pick);
+      vsaway_done = 1;
+    }
+  }
+  if (m->vs.free && m->screen == MENU_VS) { /* FREE DRIVE: this machine's own game, hosted and started at once (the area and time votes are its own) */
+    vs_host_solo(1);
+    if (m->vs.state == MENU_VS_OFF && !vs_host_is_open() && !m->vs.connect) m->vs.connect = 1;
+    if (m->vs.state == MENU_VS_LOBBY && m->vs.me == m->vs.host && !m->vs.area_go) {
+      m->vs.km = 99; /* (the longest a GO is taken with, net.c: 99 km) */
+      m->vs.area_go = 1;
+      fprintf(stderr, "free drive: the area vote\n");
+    }
+  } else if (!m->vs.free) {
+    vs_host_solo(0);
   }
   if (m->vs.connect) {
     int c = m->vs.connect;
@@ -4408,7 +4510,8 @@ static void vs_menu(void) {
   if (m->vs.state == MENU_VS_LOBBY && net_take_go(&go)) {
     /* the time zone vote's result rides the ramp's top bit */
     int zone = go.ramp >> 7 & 1;
-    go.ramp &= 0x7f;
+    G.vs_timer_off = go.ramp >> 6 & 1; /* (and bit 6 the host's TIME LIMIT off) */
+    go.ramp &= 0x3f;
     m->zone = m->zones > 1 ? zone : 0;
     /* and the host's song (a host from before it: each its own) */
     if (go.song) menu_vs_song(m, go.song);
@@ -4779,7 +4882,8 @@ static void menu_frame(float dt, double frame_start) {
   if (G.pre_wait == (G.hd_maps ? PRE_WAIT_HD : PRE_WAIT_MAX))
     fprintf(stderr, "race title: loading still not done (track %d), starting\n", G.seen.track);
   G.menu.ready = all_in || G.pre_wait >= (G.hd_maps ? PRE_WAIT_HD : PRE_WAIT_MAX);
-  int go = menu_update(&G.menu, dt);
+  int go = G.restart ? 1 : menu_update(&G.menu, dt); /* (the pause menu's RESTART: the race starts again at once, the menus as they were) */
+  G.restart = 0;
   int vs = G.menu.screen == MENU_VS && G.menu.vs.state == MENU_VS_LOADING;
   /* the cars fly in first (MENU_VS_MATCH), once theirs are in, the course loading on under it
    *; then the loading page */
@@ -4825,6 +4929,12 @@ static void menu_frame(float dt, double frame_start) {
     G.menu.garage_changed = 0;
   }
   if (go) {
+    if (getenv("MT3DX_CARPICK")) { /* test: the race in the car whose name has this text (its first colour), whatever the card is */
+      for (int mk = 0; mk < CARDB_ALL; ++mk)
+        for (int ci = 0; ci < CARDB_NCARS[mk]; ++ci)
+          if (strstr(CARDB_CARS[mk][ci].label, getenv("MT3DX_CARPICK"))) G.menu.maker = mk, G.menu.car = ci, G.menu.color = 0, mk = CARDB_ALL, ci = 999;
+      fprintf(stderr, "test: the race's car is %s\n", CARDB_CARS[G.menu.maker][G.menu.car].label);
+    }
     const cardb_color *col = chosen_color();
     int power, handling;
     /* a story race runs on the story's tune (the card's), the time attack on the setting's */
@@ -4924,6 +5034,7 @@ static void menu_frame(float dt, double frame_start) {
     /* the time attack's traffic (the course select's TRAFFIC key) */
     G.race_traffic = !ten && !vs && G.menu.game == MENU_GAME_TA && G.menu.ta_traffic;
     car_set_ta_traffic(G.race_traffic);
+    car_set_timer_off(vs ? G.vs_timer_off : !G.menu.timer_on); /* (GAME OPTIONS > TIME LIMIT; a versus takes the host's) */
     /* clRaceThread::finiStory's CSeq::End for the episode's race before this one (the sim still
      * holds it): a race suspended at the episode's distance saves its carry-over, which this one
      * starts from (the odometer, time, places and rivals: the B series, ytConfigStory's
@@ -4982,6 +5093,13 @@ static void menu_frame(float dt, double frame_start) {
       }
       /* the car's own engine sound, meters (morning or night) and gear pattern */
       snd_set_car((unsigned)col->type, power);
+      snd_set_rev_tone(G.menu.rev_tone_on); /* (GAME OPTIONS > ROTARY BUZZER) */
+      { /* GRAPHICS > DRAW DISTANCE: the maps' draw ranges and the far plane */
+        const int s = G.menu.view_far >= 0 && G.menu.view_far < MENU_FAR_STEPS ? G.menu.view_far : 0;
+        for (int i = 0; i < 3; ++i) G.rp.range[i] = G.range_base[i] * MENU_FAR_K[s];
+        G.view_far = 20000.0f * MENU_FAR_K[s];
+        if (s) fprintf(stderr, "graphics: draw distance x%.1f (ranges %.0f %.0f %.0f, far %.0f)\n", MENU_FAR_K[s], G.rp.range[0], G.rp.range[1], G.rp.range[2], G.view_far);
+      }
       hud_set_tune(car_tune_hp(CARDB_CARS[G.menu.maker][G.menu.car].hp, power), car_tune_grade(power, handling));
       hud_set_class(G.menu.class_car[G.menu.maker][menu_slot(&G.menu)]);
       hud_set_card(menu_title(&G.menu), G.menu.name);
@@ -5003,6 +5121,7 @@ static void menu_frame(float dt, double frame_start) {
         hud_set_story_rivals(chara, shown, n, G.menu.story_sel);
       }
       hud_set_ten(ten ? G.menu.ten_level : -1);
+      hud_set_free_drive(vs && G.menu.vs.free);
       {
         /* a versus: the other machines' boxes (clJoinConsole), in PCB order as car_set_versus has
          * them (a car this app does not know: its own, as the race has it); the tune's steps
@@ -5148,6 +5267,79 @@ static void draw_race_cars(const car_state *c, const mat4 *vp, const float *eye_
     float eye[3];
     eye_in(&m, eye_pos, eye);
     if (G.traffic[t->model].n_batch) wpk_draw(&G.traffic[t->model], vp, &m, eye, pass, rp);
+  }
+  for (int i = 0; i < c->n_oncomer; ++i) { /* the oncoming lane's cars: the traffic's models (clOnComerCarManager loads the same data/othercar/LOD_*) */
+    const car_traffic *t = &c->oncomer[i];
+    mat4 m;
+    memcpy(m.m, t->body, sizeof m.m);
+    if (far > 0.0f && !near_eye(m.m, eye_pos, far)) continue;
+    float eye[3];
+    eye_in(&m, eye_pos, eye);
+    if (G.traffic[t->model].n_batch) wpk_draw(&G.traffic[t->model], vp, &m, eye, pass, rp);
+  }
+  const float glass_was = rp->over_glass;
+  rp->over_glass = 0; /* (no car window reflection on a glow) */
+  for (int i = 0; i < c->n_oncomer; ++i) { /* the oncoming cars' headlights (stagefx_lamp: clOnComerCarManager's car_frontlight2, SRC_ALPHA, ONE) */
+    const car_traffic *t = &c->oncomer[i];
+    if (far > 0.0f && !near_eye(t->body, eye_pos, far)) continue;
+    for (int side = 0; side < 2; ++side) {
+      mat4 m;
+      const wpk_scene *s = stagefx_lamp(t->model, side, t->body, t->lamp, m.m);
+      if (!s) continue;
+      float eye[3];
+      eye_in(&m, eye_pos, eye);
+      wpk_draw(s, vp, &m, eye, pass, rp);
+    }
+  }
+  { /* MT3DX_LAMPTEST=<size> (a test): the oncoming cars' headlights on the player's car turned round (facing the chase camera), its NZE121 places */
+    static float test = -1.0f;
+    if (test < 0.0f) test = getenv("MT3DX_LAMPTEST") ? (float)atof(getenv("MT3DX_LAMPTEST")) : 0.0f;
+    float back[16];
+    memcpy(back, c->body, sizeof back);
+    for (int j = 0; j < 3; ++j) back[j] = -back[j], back[8 + j] = -back[8 + j];
+    for (int side = 0; test > 0.0f && side < 2; ++side) {
+      mat4 m;
+      const wpk_scene *s = stagefx_lamp(0, side, back, test, m.m);
+      if (!s) continue;
+      float eye[3];
+      eye_in(&m, eye_pos, eye);
+      wpk_draw(s, vp, &m, eye, pass, rp);
+    }
+  }
+  rp->over_glass = glass_was;
+  { /* what goes by along its route (stagefx.c: the planes, trains, airships, boats): scenery, so no car window reflection; blended between steps as the cars are */
+    const float glass = rp->over_glass, t = G.interp ? G.interp_alpha : 1.0f, long_range = rp->range[WPK_LONG];
+    rp->over_glass = 0;
+    rp->range[WPK_LONG] = 1e9f; /* (the arcade links them into the race view (clRenderViewManager::link(2, ..)): only the camera's far plane cuts them) */
+    for (int i = 0; i < stagefx_count(); ++i) {
+      mat4 m;
+      const wpk_scene *s;
+      if (!stagefx_shown(i, t, m.m, &s)) continue;
+      { /* MT3DX_STAGEFX_PIN=<i>[:<k>] (a test): object i ahead of the player's car, k (default 8) times the camera's distance, its own size and turn */
+        static int pin = -2;
+        static float k = 8.0f;
+        if (pin == -2) {
+          const char *e = getenv("MT3DX_STAGEFX_PIN");
+          pin = e ? atoi(e) : -1;
+          if (e && strchr(e, ':')) k = (float)atof(strchr(e, ':') + 1);
+        }
+        if (i == pin) {
+          const float dx = c->body[12] - eye_pos[0], dz = c->body[14] - eye_pos[2], d = sqrtf(dx * dx + dz * dz) + 1e-6f;
+          m.m[12] = c->body[12] + dx * k, m.m[13] = c->body[13] + d * k * 0.3f, m.m[14] = c->body[14] + dz * k;
+        }
+      }
+      { /* MT3DX_STAGEFX_LOG: where it is from the eye, every 2 s */
+        static int dbg = -1, n;
+        if (dbg < 0) dbg = getenv("MT3DX_STAGEFX_LOG") != NULL;
+        if (dbg && pass == 0 && (n++ % 240) == 0)
+          fprintf(stderr, "stagefx: %d at %.0f %.0f %.0f, eye %.0f %.0f %.0f\n", i, m.m[12], m.m[13], m.m[14], eye_pos[0], eye_pos[1], eye_pos[2]);
+      }
+      float eye[3];
+      eye_in(&m, eye_pos, eye);
+      wpk_draw(s, vp, &m, eye, pass, rp);
+    }
+    rp->over_glass = glass;
+    rp->range[WPK_LONG] = long_range;
   }
   rp->over_glass = 0;
   /* the cars' environment map is the frame itself, as it stands before the player's own car (the arcade's upper-screen comment: "or it would see
@@ -5332,6 +5524,8 @@ typedef struct {
   int view; /* (the camera view it was seen from: a change is a cut, not a blend) */
   int n_traffic;
   struct { int model; float body[16]; } traffic[CAR_TRAFFIC];
+  int n_oncomer;
+  car_traffic oncomer[CAR_ONCOMER]; /* (blended by id) */
   int rival_shown[CAR_RIVALS];
   float rival_body[CAR_RIVALS][16], tyre[4][16], rival_tyre[CAR_RIVALS][4][16];
 } car_pose;
@@ -5341,6 +5535,8 @@ static void pose_get(const car_state *c, car_pose *p) {
   memcpy(p->pos, c->pos, sizeof p->pos), memcpy(p->cam_pos, c->cam_pos, sizeof p->cam_pos), p->view = c->view;
   p->n_traffic = c->n_traffic < CAR_TRAFFIC ? c->n_traffic : CAR_TRAFFIC;
   for (int i = 0; i < p->n_traffic; ++i) p->traffic[i].model = c->traffic[i].model, memcpy(p->traffic[i].body, c->traffic[i].body, sizeof p->traffic[i].body);
+  p->n_oncomer = c->n_oncomer < CAR_ONCOMER ? c->n_oncomer : CAR_ONCOMER;
+  memcpy(p->oncomer, c->oncomer, sizeof p->oncomer[0] * (size_t)p->n_oncomer);
   memcpy(p->rival_shown, c->rival_shown, sizeof p->rival_shown), memcpy(p->rival_body, c->rival_body, sizeof p->rival_body);
   memcpy(p->tyre, c->tyre, sizeof p->tyre), memcpy(p->rival_tyre, c->rival_tyre, sizeof p->rival_tyre);
 }
@@ -5349,6 +5545,7 @@ static void pose_set(car_state *c, const car_pose *p) {
   memcpy(c->body, p->body, sizeof p->body), memcpy(c->cam_view, p->cam_view, sizeof p->cam_view), memcpy(c->mirror_view, p->mirror_view, sizeof p->mirror_view);
   memcpy(c->pos, p->pos, sizeof p->pos), memcpy(c->cam_pos, p->cam_pos, sizeof p->cam_pos);
   for (int i = 0; i < p->n_traffic; ++i) memcpy(c->traffic[i].body, p->traffic[i].body, sizeof p->traffic[i].body);
+  for (int i = 0; i < p->n_oncomer && i < c->n_oncomer; ++i) memcpy(c->oncomer[i].body, p->oncomer[i].body, sizeof p->oncomer[i].body);
   memcpy(c->rival_body, p->rival_body, sizeof p->rival_body);
   memcpy(c->tyre, p->tyre, sizeof p->tyre), memcpy(c->rival_tyre, p->rival_tyre, sizeof p->rival_tyre);
 }
@@ -5430,6 +5627,9 @@ static void pose_blend(car_pose *out, const car_pose *a, const car_pose *b, floa
   }
   for (int i = 0; i < b->n_traffic && i < a->n_traffic; ++i)
     if (a->traffic[i].model == b->traffic[i].model) mat_blend(out->traffic[i].body, a->traffic[i].body, b->traffic[i].body, t);
+  for (int i = 0; i < b->n_oncomer; ++i) /* (the oncoming lane's by id: the list closes up as a car leaves) */
+    for (int j = 0; j < a->n_oncomer; ++j)
+      if (a->oncomer[j].id == b->oncomer[i].id && a->oncomer[j].model == b->oncomer[i].model) mat_blend(out->oncomer[i].body, a->oncomer[j].body, b->oncomer[i].body, t);
   for (int k = 0; k < CAR_RIVALS; ++k) {
     if (!a->rival_shown[k] || !b->rival_shown[k]) continue;
     mat_blend(out->rival_body[k], a->rival_body[k], b->rival_body[k], t);
@@ -5484,6 +5684,15 @@ void app_frame(float dt) {
     static int forced = -1;
     if (forced < 0) forced = getenv("WMMT_LODBIAS") != NULL;
     if (G.console && !forced) render_lod_bias(menu_mip_bias(&G.menu));
+  }
+  { /* ANISOTROPIC FILTERING: the textures loaded from now on (those up already keep theirs till the next start); WMMT_ANISO keeps its say */
+    static int applied = -1;
+    const int a = G.menu.aniso >= 0 && G.menu.aniso <= 4 ? G.menu.aniso : 4;
+    if (G.console && !getenv("WMMT_ANISO") && a != applied) {
+      render_aniso((float)MENU_ANISO[a]);
+      if (applied >= 0) fprintf(stderr, "graphics: anisotropic filtering %dx\n", MENU_ANISO[a]);
+      applied = a;
+    }
   }
   snd_set_volume(master_level(), (float)G.menu.vol[1] * 0.1f, (float)G.menu.vol[3] * 0.1f); /* (OPTION > VOLUME) */
   snd_set_balance((float)G.menu.vol[4] * 0.2f, (float)G.menu.vol[5] * 0.2f); /* (its ENGINE and TURBO rows: 5 = 1.0) */
@@ -5603,6 +5812,20 @@ void app_frame(float dt) {
       if (G.paused && ++held == 600) G.paused = 0, G.hud.pause_pressed = 0;
     }
   }
+  { /* test: MT3DX_PAUSEAT=<n>[:<choice>] presses the pause at a race's frame n; the choice (0 continue, 1 restart, 2 exit) is decided 3 s later
+     * (none: it stays up; 10 + k: k chosen after 1 s and left up). The restart starts the race over once: a second pause is not pressed */
+    static int pf = -2, choice = -1, done, held;
+    if (pf == -2) {
+      const char *e = getenv("MT3DX_PAUSEAT");
+      pf = e ? atoi(e) : 0;
+      if (e && strchr(e, ':')) choice = atoi(strchr(e, ':') + 1);
+    }
+    if (pf > 0 && !G.vs_race && !movie) {
+      if (!G.paused && !done && G.race_frames == pf) G.hud.pause_pressed = 1, done = 1, held = 0;
+      if (G.paused && choice >= 10 && ++held == 60) menu_pause_select(&G.menu, choice - 10); /* (10 + k: k chosen, not decided) */
+      else if (G.paused && choice >= 0 && choice < 10 && ++held == 180) menu_pause_choose(&G.menu, choice);
+    }
+  }
   if (!movie && G.hud.pause_pressed && !G.paused && !G.menu.finish && G.car.race.state == CAR_RACE_RUN) {
     G.paused = 1;
     hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h); /* let go of the pedals and the wheel */
@@ -5637,6 +5860,21 @@ void app_frame(float dt) {
       car_carry_gear(0);
       hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
       G.in_menu = 1;
+      if (G.perf) fflush(G.perf);
+      menu_frame(0, frame_start);
+      return;
+    }
+    if (r == MENU_RESTART) {
+      /* the screen is black: the race again from its start, as the menus started it (the same course, car, rivals and time zone; a story select from
+       * its first race, a 10-in-a-row from its first rival); nothing of this run counts (no result, no records, the win streak as it was) */
+      fprintf(stderr, "race: restarted from the pause menu\n");
+      G.paused = 0, G.hud.pause_pressed = 0;
+      G.story_race = 0;
+      car_carry_gear(0);
+      hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
+      G.in_menu = 1;
+      G.restart = 1;
+      G.bgm_gap = 1;
       if (G.perf) fflush(G.perf);
       menu_frame(0, frame_start);
       return;
@@ -5706,6 +5944,7 @@ void app_frame(float dt) {
    * and then ran no step one frame and two the next, a visible hitch.) */
   double t0 = now_ms();
   if (G.race_frames == 0) G.interp = want_smooth() && !ending, G.interp_acc = 0, pose_prev_ok = 0; /* (a race is drawn smooth or not from its first frame to its last) */
+  if (G.race_frames == 0) stagefx_start(G.track_zone == 1, G.track_city == CAR_NAGOYA); /* (nothing going by yet; the night's models at night) */
   int steps;
   if (G.interp) { /* smooth motion: the steps on the clock's time, the picture blended between the last two (a versus client's clock a little fast or slow to follow the host's) */
     G.interp_acc += frame_time(dt) * 60.0f * vs_rate();
@@ -5796,8 +6035,32 @@ void app_frame(float dt) {
     /* clCarEffectManager::update's sparks, each car's */
     spark_step(0, G.car.body, &G.car.effect);
     junction_step(&G.car.race, G.vs_race && G.car.race.play_state == 2 && G.car.race.countdown <= 0.0f);
+    stagefx_player(car_kmh(&G.car), G.menu.game == MENU_GAME_TA && G.rival < 0 && !G.vs_race && !G.n_ten ? car_course_id(G.race_course) : -1,
+                   sqrtf(G.car.effect.vel[0] * G.car.effect.vel[0] + G.car.effect.vel[1] * G.car.effect.vel[1] + G.car.effect.vel[2] * G.car.effect.vel[2])); /* (the speed cameras', the shooting stars' and the Hakone birds' speeds) */
+    stagefx_step(G.car.race.play_state == 2, G.car.race.place, G.car.race.place_at, G.car.body + 12); /* (clStageEffectObjectManager::update: the place wakes what goes by) */
+    if (stagefx_orvis_fired()) hud_orvis_flash(); /* (a speed camera passed fast enough) */
     for (int k = 0; k < CAR_RIVALS; ++k)
       spark_step(1 + k, G.car.rival_body[k], G.car.rival_shown[k] ? &G.car.rival_effect[k] : NULL);
+    static unsigned fd_steps; /* (free drive's log, every 10 s of steps) */
+    /* FREE DRIVE's road: its GO's 99 km (net.c's most) made 999 once it runs, and again whenever under 10 km are left (test: MT3DX_FREEGOAL=<km> the first) */
+    static int fd_goal; /* (this run's goal moves) */
+    if (!G.menu.vs.free || G.car.race.play_state < 2) fd_goal = 0;
+    else if (G.car.race.play_state == 2 && (!fd_goal || G.car.race.remain < 10000.0f))
+      car_goal_ahead(!fd_goal++ && getenv("MT3DX_FREEGOAL") ? (float)atof(getenv("MT3DX_FREEGOAL")) : 999.0f);
+    if (G.menu.vs.free && ++fd_steps % 600 == 300) fprintf(stderr, "free drive: %d traffic cars, %.1f km to the goal\n", G.car.n_traffic, (double)G.car.race.remain / 1000.0);
+    static int jct_was; /* (a versus' junctions: when each is up for deciding and which way it went) */
+    if ((G.vs_race || G.menu.vs.free) && G.car.race.jct_state != jct_was) {
+      jct_was = G.car.race.jct_state;
+      fprintf(stderr, "versus junction: state %d (areas %d %d), %.2f km to the goal\n", jct_was, G.car.race.jct_area[0], G.car.race.jct_area[1],
+              (double)G.car.race.remain / 1000.0);
+    }
+    /* the tail lamps' trails (CTailLampTrail, each car's lamp source: clRaceThread::race lets them make trail while racing) */
+    if (G.menu.trail_on) {
+      trail_step(0, G.car.body, G.race_pack, G.aero_set, G.car.cam_view, 1);
+      for (int k = 0; k < CAR_RIVALS && 1 + k < TRAIL_SLOTS; ++k)
+        trail_step(1 + k, G.car.rival_body[k], G.rival_pack[k], G.vs_race ? G.rival_dress[k].aero : 0, G.car.cam_view,
+                   G.car.rival_shown[k] && G.rival_model[k] && k < G.n_rival);
+    }
     hud_ten_cutin(&G.car.race, 1);
     car_cutin_update();
     hud_story_cut_step();
@@ -5843,7 +6106,7 @@ void app_frame(float dt) {
     G.ten_rival_on = race->ten_rival;
     snd_menu(race->ten_rival == G.n_ten - 1 ? SND_APPROACH3 : SND_APPROACH2);
   }
-  if (race->extended > 0) {
+  if (race->extended > 0 && !car_timer_off()) { /* (TIME LIMIT off: no TIME EXTEND, the time stays 999) */
     snd_menu(SND_TIME_EXTEND);
     hud_time_extend(race->total);
   }
@@ -6008,8 +6271,8 @@ void app_frame(float dt) {
   float aspect = (float)G.fb_w / (float)G.fb_h;
   /* the arcade's view across 4:3; a wider screen sees more at the sides */
   float fovy = 2.0f * atanf(tanf(c->cam_fov * 0.5f) / (4.0f / 3.0f));
-  mat4 proj = mat4_perspective(fovy, aspect, c->cam_near, 20000.0f);
-  render_hq_view(c->cam_near, 20000.0f, tanf(fovy * 0.5f) * aspect, tanf(fovy * 0.5f));
+  mat4 proj = mat4_perspective(fovy, aspect, c->cam_near, G.view_far); /* (20000, the arcade's, unless DRAW DISTANCE is farther) */
+  render_hq_view(c->cam_near, G.view_far, tanf(fovy * 0.5f) * aspect, tanf(fovy * 0.5f));
   mat4 view;
   memcpy(view.m, c->cam_view, sizeof view.m);
   mat4 vp = mat4_mul(proj, view);
@@ -6079,6 +6342,10 @@ void app_frame(float dt) {
       wpk_draw(sky, &sky_vp, &sky_m, sky_eye, pass, &sky_rp);
     }
     render_blend_pass(0);
+    if (!movie) { /* (the birds and the shooting stars: the arcade links them to the sky box's view, mask 1, drawn first and to 600000) */
+      const mat4 sky_proj = mat4_perspective(fovy, aspect, 100.0f, 600000.0f);
+      stagefx_draw_sky(&sky_proj, &view, G.interp ? G.interp_alpha : 1.0f, &sky_rp);
+    }
     glClear(GL_DEPTH_BUFFER_BIT);
   }
   SEG_END(SEG_SKY);
@@ -6117,6 +6384,7 @@ void app_frame(float dt) {
       if (c->rival_shown[i] && (movie || c->rival_spot[i]) && (movie ? G.movie_model[i] : G.rival_model[i]) && (movie || i < G.n_rival))
         lights_draw_halos(&proj, &view, c->rival_body[i], movie ? G.movie_pack[i] : G.rival_pack[i], G.vs_race ? G.rival_dress[i].aero : 0, &G.rp);
   }
+  if (!movie && G.menu.trail_on) trail_draw(&proj, &G.rp); /* (the tail lamps' trails: kept in the camera's space) */
   /* the car's under neon (clCarDisp::update: clNeon::setPosture with the car's frame at its
    * hubs' mean height) */
   if ((CAM_CHASE() || movie) && G.menu.neon[G.menu.maker][menu_slot(&G.menu)]) {
@@ -6139,6 +6407,8 @@ void app_frame(float dt) {
   lights_draw_goal(&proj, &view, &c->race, G.rp.time, &G.rp);
   lights_draw_ten_line(&proj, &view, &c->race, G.rp.time, &G.rp);
   if (!movie && !getenv("WMMT_NO_SPARK")) spark_draw(&proj, &view, &G.rp), spark_draw_backfire(&proj, &view, &G.rp);
+  if (!movie) stagefx_draw_fireworks(&proj, &view, G.interp ? G.interp_alpha : 1.0f, &G.rp);
+  if (!movie) stagefx_draw_world(&proj, &view, &G.rp);
   if (!movie && G.vs_race) junction_draw(&proj, &view, &G.rp);
   render_blend_pass(0);
   SEG_END(SEG_LIGHTS);
@@ -6202,8 +6472,9 @@ void app_frame(float dt) {
   /* now and then, in a frame that is slow anyway (its render, or the frame before it, which
    * a GPU behind leaves at two vsyncs with little CPU), how long the GPU takes over its part
    * (glFinish waits for all of it): is the race short of CPU or of GPU? */
-  static int gpu_sampled = -1000;
-  if (G.perf && (now_ms() - t1 > 10.0 || dt > 1.5f / 60.0f) && G.race_frames - gpu_sampled >= 300) {
+  static int gpu_sampled = -1000, gpu_sample_on = -1;
+  if (gpu_sample_on < 0) gpu_sample_on = !getenv("MT3DX_GPU_SAMPLE") || atoi(getenv("MT3DX_GPU_SAMPLE")) != 0; /* (test: MT3DX_GPU_SAMPLE=0, none: its wait makes a second frame late) */
+  if (G.perf && gpu_sample_on && (now_ms() - t1 > 10.0 || dt > 1.5f / 60.0f) && G.race_frames - gpu_sampled >= 300) {
     gpu_sampled = G.race_frames;
     double g0 = now_ms();
     glFinish();

@@ -33,6 +33,7 @@ typedef struct {
   /* the OPTION screen's slider pedals: a pedal's travel is the finger's height on its key
    * (the key's foot 0, its top and above 1); the pedals' last travels */
   int slide;
+  int center_tach; /* the touch controls' CENTER TACH: the first person view's dials, across the bottom middle, in every view (issue 63) */
   float throttle_v, brake_v;
   /* held keys of a keyboard or pad (HUD_KB_*), the same as the touch keys, set by app_key */
   unsigned kb;
@@ -98,6 +99,8 @@ void hud_set_course(int course);
 void hud_set_city(int city);
 /* A checkpoint gave time: TIME EXTEND shows from the race's total `total` (car_race). */
 void hud_time_extend(float total);
+/* the speed camera's flash (a Time Attack's Orbis passed at its speed or over: stagefx_orvis_fired) */
+void hud_orvis_flash(void);
 /* The route signs over the car (car_race.sign 1..HUD_SIGNS): the red ones and the caution
  * blink, and their sound repeats while they show. */
 #define HUD_SIGNS 14
@@ -125,6 +128,8 @@ typedef struct {
   int title, plate, hp, grade, power, handling, steps, seat;
 } hud_vs_box;
 void hud_set_vs(const hud_vs_box *box, int n);
+/* FREE DRIVE (a versus of this machine alone): the route choice shown without the boxes */
+void hud_set_free_drive(int on);
 /* the rivals' ping under their advantage (NETWORK OPTIONS' PING ON THE HUD): on by default */
 void hud_set_ping(int on);
 /* The 10-in-a-row rivals' lines (Cut::clCutIn): `frames` arcade frames of them, from the
@@ -212,6 +217,7 @@ void hud_draw_menu_erase(float screen_w, float screen_h, int held, int armed);
  * x past EDGE). */
 void hud_ui_begin(float screen_w, float screen_h);
 void hud_ui_rect(float x, float y, float w, float h, float r, float g, float b, float a);
+void hud_ui_tri(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a); /* a solid triangle (its corners) */
 void hud_ui_button(float x, float y, float w, float h, int held);
 /* a rounded outline (corner radius, line width) */
 void hud_ui_srrect(float x, float y, float w, float h, float radius, float width, float r, float g, float b, float a);

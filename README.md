@@ -84,8 +84,7 @@ docs/           building, testing, Pi, versus, input, builds, architecture
 ## NOTE - Wheel / FFB support
 
 Basic FFB/wheel support is currently implemented, and has been tested to be working fairly well.
-If you get the game running and use a wheel, please let me know how your experience goes in this issue tracker:
-https://github.com/smolderyguest/Super3DXPlus/issues/2
+If you run into any trouble with wheel support, please open a new issue.
 
 Known working wheels:
 - Logitech ( RS50, G29, G920, DFGT )
@@ -132,7 +131,7 @@ Only tested on a Raspberry Pi 5 (8 GB). Other models should work with simple con
 ## Status
 
 **Not implemented:**
-- Ghost VS. Battle / Crowns (lack of interest - Re3DX+ is strictly native, doesn't use a server to sync crowns, so it would be quite boring.)
+- Ghost VS. Battle / Crowns (lack of interest - Super3DX+ is strictly native, doesn't use a server to sync crowns, so it would be quite boring.)
 
 **Known bugs:**
 - Bumper/roof camera does not work with unlocked framerates. This is due to massive instability and game breaking bugs it was causing, so this will present at the original 60hz update rate for now. In the future it is going to require rebuilding from the ground up in order to get it working in a stable way.

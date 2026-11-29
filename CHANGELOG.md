@@ -4,6 +4,8 @@ What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explana
 
 ## Unreleased
 
+- **Linux: builds with an older SDL2 (issue 74).** The tests' virtual pad and wheel used SDL 2.24's `SDL_VirtualJoystickDesc`, so a system with an older SDL2 (a Debian 11 or Ubuntu 22.04 container) failed to compile the player. They now use SDL 2.0.14's plainer call before 2.24 and are left out before 2.0.14; nothing else changes. Two harmless comment warnings in the same build log are gone too.
+
 - **CENTER TACH** (touch controls) and the first person view's dials sit at the bottom of the screen by their art, not by their pictures' clear margins: the For Racing meter's sat well up, over the car.
 
 ## 1.1.1

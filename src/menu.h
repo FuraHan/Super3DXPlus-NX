@@ -804,7 +804,7 @@ int menu_wheel_next(const menu_state *m, int *out, int max);
 void menu_touch(menu_state *m, void *id, int phase, float x, float y);
 /* The arcade's controls as the menus use them (docs/INPUT.md): the steering left and right, the shifter up and down, the gas
  * (OK: decide what is selected), the brake (BACK) and the view button (VIEW: pages, music, the other chips). A keyboard or a
- * pad (platform/*) presses them; the touch screen and the mouse keep working beside them. */
+ * pad (the platform's code) presses them; the touch screen and the mouse keep working beside them. */
 enum { MENU_ACT_LEFT, MENU_ACT_RIGHT, MENU_ACT_UP, MENU_ACT_DOWN, MENU_ACT_OK, MENU_ACT_BACK, MENU_ACT_VIEW };
 void menu_action(menu_state *m, int act);
 /* The key binding screen is waiting for an input (a key or pad button), or wants this one (Delete clears the cell): the platform's

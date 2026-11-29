@@ -4946,6 +4946,7 @@ static void menu_frame(float dt, double frame_start) {
     /* a story race runs on the story's tune (the card's), the time attack on the setting's */
     if (G.menu.game == MENU_GAME_STORY && !vs) menu_story_tune(&G.menu, &power, &handling);
     else menu_tune(&G.menu, &power, &handling);
+    if (getenv("MT3DX_FULLTUNE")) handling = CAR_TUNE_TOTAL - (power = CAR_TUNE_TOTAL / 2); /* (a test: the car fully tuned, balanced) */
     car_spec spec = { (unsigned)col->type, col->gears, { 0 }, (int)CARDB_TYRES[col->pack][6], power, handling };
     for (int i = 0; i < 6; ++i) spec.tyres[i] = CARDB_TYRES[col->pack][i];
     /* a race chosen before the course finished loading waits for the rest */

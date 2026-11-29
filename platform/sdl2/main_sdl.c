@@ -7,7 +7,7 @@
  * Milestone 1 (this file): picture, sound effects, the mouse as the touch screen (left button = a finger) and the keyboard.
  * Race: arrows steer, accelerate and brake; Z/X shift down/up; C camera; R reset; T transmission; P pause.
  * Enter is the start button; the menus speak touch and keep to the mouse. Esc quits.
- * The music is sound/bgm/<name>.ogg (platform/sdl2/bgm.c); the attract loop's movies are data/*.wmv (platform/sdl2/movie.c).
+ * The music is sound/bgm/<name>.ogg (platform/sdl2/bgm.c); the attract loop's movies are data/<name>.wmv (platform/sdl2/movie.c).
  * Not yet: keyboard or pad navigation of the menus (they are touch screens
  * underneath: see docs/ARCHITECTURE.md).
  *
@@ -947,6 +947,45 @@ static SDL_Joystick *VPAD;
 static struct { double at; int button, axis, down, done, set, value; } VP[64];
 static int n_vp;
 
+/* a virtual joystick for the tests (MT3DX_VPAD, MT3DX_VWHEEL), opened: SDL 2.24's described one (its name shows), 2.0.14's plain one before it,
+ * none before that (issue 74: a Linux container's SDL had no SDL_VirtualJoystickDesc and the build failed) */
+static SDL_Joystick *virtual_open(int type, int axes, int buttons, const char *name) {
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+  SDL_VirtualJoystickDesc d;
+  SDL_zero(d);
+  d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+  d.type = (Uint16)type;
+  d.naxes = (Uint16)axes;
+  d.nbuttons = (Uint16)buttons;
+  d.name = name;
+  int index = SDL_JoystickAttachVirtualEx(&d);
+#elif SDL_VERSION_ATLEAST(2, 0, 14)
+  (void)name;
+  int index = SDL_JoystickAttachVirtual((SDL_JoystickType)type, axes, buttons, 0);
+#else
+  (void)type, (void)axes, (void)buttons, (void)name;
+  SDL_SetError("this SDL (before 2.0.14) has no virtual joysticks");
+  int index = -1;
+#endif
+  return index >= 0 ? SDL_JoystickOpen(index) : NULL;
+}
+
+static void virtual_axis(SDL_Joystick *j, int axis, int value) {
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+  SDL_JoystickSetVirtualAxis(j, axis, (Sint16)(value < -32768 ? -32768 : value > 32767 ? 32767 : value));
+#else
+  (void)j, (void)axis, (void)value;
+#endif
+}
+
+static void virtual_button(SDL_Joystick *j, int button, int down) {
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+  SDL_JoystickSetVirtualButton(j, button, down ? SDL_PRESSED : SDL_RELEASED);
+#else
+  (void)j, (void)button, (void)down;
+#endif
+}
+
 static void vpad_init(void) {
   const char *s = getenv("MT3DX_VPAD");
   if (!s) return;
@@ -973,15 +1012,7 @@ static void vpad_init(void) {
         VP[n_vp].at = at + 0.15, VP[n_vp].button = NAMES[k].button, VP[n_vp].axis = NAMES[k].axis, VP[n_vp++].down = 0;
       }
   }
-  SDL_VirtualJoystickDesc d;
-  SDL_zero(d);
-  d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
-  d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
-  d.naxes = SDL_CONTROLLER_AXIS_MAX;
-  d.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
-  d.name = "virtual pad";
-  int index = SDL_JoystickAttachVirtualEx(&d);
-  VPAD = index >= 0 ? SDL_JoystickOpen(index) : NULL;
+  VPAD = virtual_open(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, "virtual pad");
   fprintf(stderr, "virtual pad: %s (%d presses)\n", VPAD ? "attached" : SDL_GetError(), n_vp / 2);
 }
 
@@ -1004,16 +1035,8 @@ static void vwheel_init(void) {
       VW[n_vw].at = at + 0.15, VW[n_vw].axis = -1, VW[n_vw].button = n, VW[n_vw++].down = 0;
     }
   }
-  SDL_VirtualJoystickDesc d;
-  SDL_zero(d);
-  d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
-  d.type = SDL_JOYSTICK_TYPE_WHEEL;
-  d.naxes = 6;
-  d.nbuttons = 12;
-  d.name = "Virtual wheel";
-  int index = SDL_JoystickAttachVirtualEx(&d);
-  VWHEEL = index >= 0 ? SDL_JoystickOpen(index) : NULL;
-  if (VWHEEL) SDL_JoystickSetVirtualAxis(VWHEEL, 1, -32768), SDL_JoystickSetVirtualAxis(VWHEEL, 2, -32768);
+  VWHEEL = virtual_open(SDL_JOYSTICK_TYPE_WHEEL, 6, 12, "Virtual wheel");
+  if (VWHEEL) virtual_axis(VWHEEL, 1, -32768), virtual_axis(VWHEEL, 2, -32768);
   fprintf(stderr, "virtual wheel: %s (%d steps)\n", VWHEEL ? "attached" : SDL_GetError(), n_vw);
 }
 
@@ -1021,8 +1044,8 @@ static void vwheel_run(double t) {
   for (int i = 0; VWHEEL && i < n_vw; ++i) {
     if (VW[i].done || t < VW[i].at) continue;
     VW[i].done = 1;
-    if (VW[i].axis >= 0) SDL_JoystickSetVirtualAxis(VWHEEL, VW[i].axis, VW[i].value);
-    else SDL_JoystickSetVirtualButton(VWHEEL, VW[i].button, VW[i].down);
+    if (VW[i].axis >= 0) virtual_axis(VWHEEL, VW[i].axis, VW[i].value);
+    else virtual_button(VWHEEL, VW[i].button, VW[i].down);
   }
 }
 
@@ -1030,9 +1053,9 @@ static void vpad_run(double t) {
   for (int i = 0; VPAD && i < n_vp; ++i) {
     if (VP[i].done || t < VP[i].at) continue;
     VP[i].done = 1;
-    if (VP[i].set) SDL_JoystickSetVirtualAxis(VPAD, VP[i].axis, VP[i].value);
-    else if (VP[i].button >= 0) SDL_JoystickSetVirtualButton(VPAD, VP[i].button, VP[i].down);
-    else SDL_JoystickSetVirtualAxis(VPAD, VP[i].axis, VP[i].down ? 32767 : 0);
+    if (VP[i].set) virtual_axis(VPAD, VP[i].axis, VP[i].value);
+    else if (VP[i].button >= 0) virtual_button(VPAD, VP[i].button, VP[i].down);
+    else virtual_axis(VPAD, VP[i].axis, VP[i].down ? 32767 : 0);
   }
 }
 

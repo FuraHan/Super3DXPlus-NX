@@ -12524,6 +12524,7 @@ int menu_update(menu_state *m, float dt) {
         /* the episode's race: its start, its rivals; a song at random (there is no BGM
          * select on the way) */
         m->story_n = 20 * st_division(m) + 5 * m->st_level + m->sel;
+        if (getenv("MT3DX_STORY_N")) m->story_n = atoi(getenv("MT3DX_STORY_N")); /* (a test: this episode (0 the first), whatever was chosen) */
         m->story_pick = st_index(st_loop(m), m->story_n);
         if (m->story_pick > 111) m->story_pick = 111;
         tune_confirm_enter(m, MENU_ST_RIVAL);

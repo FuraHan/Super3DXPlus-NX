@@ -405,6 +405,9 @@ static unsigned short METER_INDEX[METER_CARS][2][METER_ZONES][METERDB_MAX_PARTS]
 static unsigned *meter_table; /* w, h, file offset per sprite */
 static unsigned meter_sprites;
 static hud_sprite METER[2][METERDB_MAX_PARTS]; /* the dials of the view behind the car, and of the first person view */
+/* how far below its centre each sprite's art ends (its lowest row that is not see-through, in the sprite's px): the pictures have clear margins, and
+ * draw_meters_bottom put the dials' edge, not the art's, at the screen's bottom (the For Racing meter's sat well up, over the car: CENTER TACH) */
+static float METER_BOTTOM[2][METERDB_MAX_PARTS];
 static const meterdb_car *meter_car;
 static int meter_night; /* the zone in use: 2 * the card's meter + night */
 static int meter_style; /* the card's meter (hud_set_meter): 0 Normal, 1 For Racing, 2 SPECIAL */
@@ -454,6 +457,10 @@ void hud_set_car(int pack, int night) {
         METER[v][i].tex = upload(px, w, h);
         METER[v][i].w = (float)w;
         METER[v][i].h = (float)h;
+        int row = (int)h - 1; /* (the lowest row with art in it) */
+        for (int found = 0; row > 0 && !found; row -= !found)
+          for (unsigned x = 0; x < w && !found; ++x) found = px[((size_t)row * w + x) * 4 + 3] > 16;
+        METER_BOTTOM[v][i] = (float)(row + 1) - 0.5f * (float)h;
       }
       free(px);
     }
@@ -564,8 +571,12 @@ static void draw_meters_bottom(const car_state *car) {
   const int night = meter_night, count = meter_car->n_in[night];
   const meterdb_part *parts = meter_car->parts_in[night];
   const float k = HUD_K * UEL_K[HUD_EL_DIALS];
-  float low = -1e9f; /* (the dials' lowest edge, in the arcade's px times k) */
-  for (int i = 0; i < count; ++i) low = fmaxf(low, (parts[i].y + 0.5f * METER[1][i].h) * k);
+  float low = -1e9f; /* (the dials' art's lowest edge, in the arcade's px times k: the faces and lamps that do not turn; the needles stay inside them) */
+  for (int i = 0; i < count; ++i)
+    if (METER[1][i].tex && parts[i].input != METER_SPEED && parts[i].input != METER_REV && parts[i].input != METER_BOOST)
+      low = fmaxf(low, (parts[i].y + METER_BOTTOM[1][i]) * k);
+  if (low < -1e8f)
+    for (int i = 0; i < count; ++i) low = fmaxf(low, (parts[i].y + 0.5f * METER[1][i].h) * k); /* (none such: the sprites' edges, as before) */
   const float dy = 768.0f - 6.0f - low; /* (6 px clear of the edge) */
   glEnableVertexAttribArray(1);
   int lamp = car->rev_rate > 0.86f && car->lamp_tick % 5 >= 2;

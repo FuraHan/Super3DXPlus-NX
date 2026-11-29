@@ -2,6 +2,10 @@
 
 What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explanations are in `docs/`.
 
+## Unreleased
+
+- **CENTER TACH** (touch controls) and the first person view's dials sit at the bottom of the screen by their art, not by their pictures' clear margins: the For Racing meter's sat well up, over the car.
+
 ## 1.1.1
 
 Versus is unchanged (protocol 173): 1.1.0 and 1.1.1 players race together.

@@ -19,7 +19,7 @@ Set as environment variables (they do nothing unset, and silence the sound unles
 | `--angle` (or `MT3DX_NOGL=1`) | (Windows) use the bundled ANGLE instead of the driver's OpenGL ES: the log says "window made through EGL". `MT3DX_NOGL=1` or `2` | (Windows) skip the first window attempt to test the fallback: 1 goes on to the bundled ANGLE, 2 also hides it to see the "no OpenGL ES" message box |
 | `--native-gl` (or `MT3DX_NATIVE_GL=1`, or a `native-gl.txt` beside the exe) | (Windows) keep the driver's own OpenGL ES, as DEBUG OPTIONS > GRAPHICS API > OPENGL does (every card starts on ANGLE otherwise; a build with `WMMT_NO_AUTO_ANGLE=1` never does by itself) |
 | `ANGLE_DEFAULT_PLATFORM=vulkan` or `d3d11` | (Windows) ANGLE's backend for this run, over the GRAPHICS API option; the log's `GRAPHICS API:` line says what it got. Vulkan needs the bundled `vulkan-1.dll` beside the exe (ANGLE does not look in System32) |
-| `MT3DX_INTERP=0\|1` | force smooth motion off or on for this run (it is otherwise on for a screen that is not 60 Hz and in every versus race, unless GAME OPTIONS > GRAPHICS > SMOOTH MOTION is off) |
+| `MT3DX_INTERP=0\|1` | force smooth motion off or on for this run (it is otherwise on for a screen that is not 60 Hz and in every versus race, unless GAME OPTIONS > DISPLAY > SMOOTH MOTION is off) |
 | `MT3DX_FAKE_HZ=n` | (PC player) run as on an n Hz display without one: no vsync, paced in software to n frames a second, smooth motion on in races (40 shows a slow screen, 144 a fast one). `MT3DX_INTERP_LOG` buffers its output for this, as a line a frame to an unbuffered stderr cost 20 ms |
 | `MT3DX_STORY_KM=<km>` `MT3DX_STORY_WIN=1\|0` | a story race of this many km, and its result forced to a win (or a loss), to see the end sequence: the result, the tuning points, the tuning work, the mileage |
 | `MT3DX_STORY_UNITS=<n>` | the units of the story's tuning gauge a win earns (20 fills it, and the tuning screen, the tuning work and the mileage tally follow) |
@@ -53,7 +53,7 @@ Set as environment variables (they do nothing unset, and silence the sound unles
 | `MT3DX_CARPICK=<text>` | the race is driven in the car whose name has this text (its first colour), whatever the card in hand is: `FD3S`, `SE3P`, `Lancer` (the log's `test: the race's car is` line) |
 | `MT3DX_CUTTEXT=<id>` | every story in-race line shows `tools/storycut_texts.txt`'s text id (190: a three-row line, to check where it sits) |
 | `MT3DX_PAUSEAT=<n>[:<k>]` | the pause pressed at a race's frame n; k 0 CONTINUE, 1 RESTART, 2 EXIT decided 3 s later, 10 + k chosen and left up (for screenshots); none: it stays up |
-| `MT3DX_TIMER=0\|1` | GAME OPTIONS > TIME LIMIT for this run (0: the time held at 999; a versus host's goes to every player: the log's `race: TIME LIMIT off`) |
+| `MT3DX_TIMER=0\|1` | GAME OPTIONS > GAMEPLAY > TIME LIMIT for this run (0: the time held at 999; a versus host's goes to every player: the log's `race: TIME LIMIT off`) |
 | `MT3DX_VSKM=n` | a versus race of n km (short, to test the flow) |
 | `MT3DX_NETLOG=1`, `MT3DX_NET_LAG=ms` | the netcode's measurements; an artificial lag on received packets |
 

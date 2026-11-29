@@ -2,6 +2,20 @@
 
 What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explanations are in `docs/`.
 
+## 1.1.1
+
+Versus is unchanged (protocol 173): 1.1.0 and 1.1.1 players race together.
+
+No hour-long conversion: everything works with a 1.1.0 data folder as it is, and running the setup over a 1.1.0 build remakes only `menu_extra.bin` (the GAMEPLAY page's top bar title) with the player, in a couple of minutes.
+
+- **Setup: quick data steps.** A step of the conversion that takes seconds (for now the menus' extra pictures, `menu_extra.bin`) is redone on its own when only its converter changed, instead of converting everything again. `build-info.json` now records a fingerprint of the rest of the tools and one per quick step.
+- **GAME OPTIONS in pages.** The game options are now GAMEPLAY (time limit, mileage screen, camera shake, back mirror, rotary buzzer), DISPLAY (window mode, aspect ratio, resolution, smooth motion, 60 fps lock, black level), GRAPHICS (textures, filtering, draw distance, reflection, tail light trails and the 3D's quality), then VIBRATION, NETWORK OPTIONS, DEBUG OPTIONS and INFORMATION as before. The GAMEPLAY page's top bar has its name in letters until the setup is run again.
+- **ASPECT RATIO** (DISPLAY, every desktop player, issue 65): FREE as before (the picture fills the window, a wider one seeing more at the sides), 4:3 (the arcade's picture) or 16:9, either one in the middle of the window or screen with black bars round it.
+- **Headlight flash in every race**, not only in versus (HEADLIGHT FLASH: L or the pad's X by default).
+- **No tail light trails from your own car**; the other cars keep theirs.
+- **Free drive's menus:** back works on the area vote (out to the game mode select), the time of day (back to the area) and the HP screen (back to the time of day), and none of them has a time limit (the timer shows the infinity sign). A real versus is unchanged: its votes and HP screen are timed and cannot be backed out of.
+- **Versus lobby:** the d-pad and the arrow keys move between the buttons as they are laid out on screen (CHANGE CAR and CUSTOMIZE CAR are a press away), wrapping round at the edges.
+
 ## 1.1.0
 
 **Updating needs the data converted again** (the setup does it by itself and keeps your saves): the world's new ambience, the pause menu's words, the rotary buzzer's sound and the tail light trails' lamps come from it. Android and the Raspberry Pi need `setup-android` / `setup-pi` run again afterwards. **Online versus: everyone in a room must be on this version** (the protocol is 173).

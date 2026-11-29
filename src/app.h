@@ -48,6 +48,10 @@ int app_fullscreen(void);
 void app_set_fullscreen(int on);
 void app_toggle_fullscreen(void);
 void app_window_row(int on);
+/* the PC player's ASPECT RATIO (menu.h MENU_ASPECT_*): FREE, the window's own shape; 4:3 or 16:9, the picture that shape in the window's middle, black bars
+ * round it. app_aspect_row(1) gives the display options the row; app_aspect is the choice now */
+void app_aspect_row(int on);
+int app_aspect(void);
 /* the macOS player's BACKGROUND LOADING: app_loader_row(1) gives the graphics options its row; app_loader_pref reads the saved choice (1 on) from a save folder, before the game starts */
 void app_loader_row(int on);
 int app_loader_pref(const char *dir);

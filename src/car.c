@@ -2012,7 +2012,8 @@ void car_update(car_state *c, const car_input *in) {
   if (timer_off) WF(RCA(9802a6c), 999.0f);
   /* the headlights' flash: the machine's +0x3b5 (clCarDisp's spot light and flares are on while it is 0; the packet's byte 0x41 is its inverse) is cleared inside the arcade
    * frame, so it is set after it, for the packet (lx_record) and the display (read_body) of this step */
-  if (P.vs_race) W8(P.m + 0x3b5u, in->flash ? 1u : 0u), net_set_flash(in->flash);
+  W8(P.m + 0x3b5u, in->flash ? 1u : 0u); /* (any race: read_body's display of this step shows it) */
+  if (P.vs_race) net_set_flash(in->flash);
   if (P.vs_race) lx_record();
 
   float prev[3] = { c->pos[0], c->pos[1], c->pos[2] };

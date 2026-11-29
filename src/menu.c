@@ -1444,7 +1444,7 @@ static void vs_day_step(menu_state *m, const menu_in *in) {
     m->card_t++;
     return;
   }
-  if (m->vs.day_timer > 0) {
+  if (m->vs.day_timer > 0 && !m->vs.free) { /* (free drive: no time limit) */
     int was = (m->vs.day_timer + 59) / 60;
     m->vs.day_timer--;
     int now = (m->vs.day_timer + 59) / 60;
@@ -1585,7 +1585,7 @@ static void draw_day_select0(const menu_state *m, int clock, float fade, int bar
   int ring = m->vs.day && ID.day_vs_ring >= 0 ? ID.day_vs_ring : ID.day_ring;
   if (!m->slide) anm_draw_ex(ring, z + (m->card_t < 59 ? m->card_t : 59), fade, 0, 0, rings, 2);
   anm_swap title = { anm_sprite(T_TOPBAR_MES), anm_sprite(JID(0x105a)) };
-  if (m->vs.day) {
+  if (m->vs.day && !m->vs.free) { /* (free drive: no time limit, the infinity) */
     draw_topbar_timed(bars, fade, &title);
     vs_timer(m->vs.day_timer, bars, fade);
   } else {
@@ -1950,9 +1950,9 @@ static void draw_setting(const menu_state *m, int clock, void (*draw3d)(void *),
   for (int k = 0; k < 5; ++k)
     anm_draw_sprite(anm_sprite(SET_BADGE[k][k == grade]), SET_BADGE_X + SET_BADGE_DX * (float)k - 64.0f, 347.5f - 32.0f, 1);
   anm_swap title = { anm_sprite(T_TOPBAR_MES), anm_sprite(T_SET_TITLE) };
-  if (m->vs.tuning) draw_topbar_timed(bars, 1, &title); /* (its own seconds: no infinity under them) */
+  if (m->vs.tuning && !m->vs.free) draw_topbar_timed(bars, 1, &title); /* (its own seconds: no infinity under them; free drive's untimed) */
   else draw_topbar(bars, 1, &title);
-  if (m->vs.tuning) vs_timer(m->vs.tune_timer, bars, 1.0f); /* (the 15 seconds, in the top bar's timer as the votes') */
+  if (m->vs.tuning && !m->vs.free) vs_timer(m->vs.tune_timer, bars, 1.0f); /* (the 15 seconds, in the top bar's timer as the votes') */
   draw_bottom(bars, 1);
   /* AT and MT: the arcade's own words, on the transmission select's colours (the AT's blue glow, the MT's red), the one in use lit */
   {
@@ -2257,9 +2257,9 @@ static void draw_layout(const menu_state *m, int clock, float screen_w, float sc
  * each time (the graphics rows the build offers: Android's, an iPad's resolution). The touch controls are the CONTROLS screen's. ---- */
 static int option_touch(void) { return hud_style() == HUD_STYLE_TOUCH; }
 
-enum { OK_SWITCH, OK_MIP, OK_RES, OK_AA, OK_SUB, OK_INFO, OK_RUMBLE, OK_PCT, OK_WIN, OK_DISPLAY, OK_NET, OK_ACT, OK_GFX, OK_STEP };
+enum { OK_SWITCH, OK_MIP, OK_RES, OK_AA, OK_SUB, OK_INFO, OK_RUMBLE, OK_PCT, OK_WIN, OK_DISPLAY, OK_NET, OK_ACT, OK_GFX, OK_STEP, OK_PAGE /* (a page of the options: max its MENU_PAGE_*) */ };
 #define IS_RES(r) ((r)->kind == OK_RES || (r)->kind == OK_WIN) /* a choice of two, the value the chip (0 the left) */
-#define IS_SUB(r) ((r)->kind == OK_SUB || (r)->kind == OK_INFO || (r)->kind == OK_RUMBLE || (r)->kind == OK_DISPLAY || (r)->kind == OK_NET || (r)->kind == OK_ACT || (r)->kind == OK_GFX) /* a row that is a button to another screen */
+#define IS_SUB(r) ((r)->kind == OK_SUB || (r)->kind == OK_INFO || (r)->kind == OK_RUMBLE || (r)->kind == OK_DISPLAY || (r)->kind == OK_NET || (r)->kind == OK_ACT || (r)->kind == OK_GFX || (r)->kind == OK_PAGE) /* a row that is a button to another screen */
 typedef struct { const char *name, *note; int kind; int *v; int max; const char *const *names; } orow; /* (OK_STEP: the value 0..max, named by names) */
 static const char *const AA_NAME[3] = { "OFF", "2X", "4X" };
 static const char *const ANISO_NAME[5] = { "OFF", "2X", "4X", "8X", "16X" };
@@ -2299,14 +2299,12 @@ static void optl_arrow(float tx, float y, float s, int dir, float a, float k) {
   hud_ui_tri(tx * k, y * k, bx * k, (y - s) * k, bx * k, (y + s) * k, 1.0f, 0.55f, 0.15f, a);
 }
 
+/* the game options' first list: a page for each kind of setting (GAMEPLAY, DISPLAY, GRAPHICS: page_rows, one screen), then the screens of their own */
 static int option_rows(menu_state *m, orow r[16]) {
   int n = 0;
-  r[n++] = (orow){ "BACK MIRROR", "THE MIRROR SHOWN IN BUMPER CAMERA", OK_SWITCH, &m->bm_on };
-  r[n++] = (orow){ "MILEAGE SCREEN", "SHOW THE MILEAGE TALLY AFTER A SINGLE PLAYER GAME", OK_SWITCH, &m->milage_on };
-  r[n++] = (orow){ "TIME LIMIT", "OFF: THE RACE TIMER STAYS AT 999 AND NEVER RUNS OUT. IN VERSUS THE HOST'S SETTING COUNTS", OK_SWITCH, &m->timer_on };
-  r[n++] = (orow){ "ROTARY BUZZER", "THE TONE THE MAZDA ROTARY CARS SOUND AT THE REV LIMIT, AS IN THE ARCADE", OK_SWITCH, &m->rev_tone_on };
-  r[n++] = (orow){ "CAMERA SHAKE", "HOW MUCH THE VIEW SHAKES AT SPEED AND ON ROUGH ROAD. 0% KEEPS IT STEADY", OK_PCT, &m->cam_shake };
-  r[n++] = (orow){ "GRAPHICS", "TEXTURES, REFLECTIONS, RESOLUTION, FRAME RATE AND THE PICTURE", OK_GFX, NULL };
+  r[n++] = (orow){ "GAMEPLAY", "THE TIME LIMIT, THE MILEAGE SCREEN, THE CAMERA AND THE ROTARY BUZZER", OK_PAGE, NULL, MENU_PAGE_GAMEPLAY };
+  r[n++] = (orow){ "DISPLAY", "THE WINDOW, THE ASPECT RATIO, THE FRAME RATE AND THE BLACK LEVEL", OK_PAGE, NULL, MENU_PAGE_DISPLAY };
+  r[n++] = (orow){ "GRAPHICS", "TEXTURES, DRAW DISTANCE, REFLECTIONS, LIGHT TRAILS AND THE 3D'S QUALITY", OK_PAGE, NULL, MENU_PAGE_GRAPHICS };
   r[n++] = (orow){ "VIBRATION", "CONTROLLER RUMBLE: WALL HITS, EXPANSION JOINTS AND TIRE SLIP", OK_RUMBLE, NULL };
   r[n++] = (orow){ "NETWORK OPTIONS", "TOOLS FOR FIXING VERSUS CONNECTION PROBLEMS", OK_NET, NULL };
   r[n++] = (orow){ "DEBUG OPTIONS", "ADDITIONAL INFORMATION READOUTS", OK_SUB, NULL };
@@ -2314,27 +2312,40 @@ static int option_rows(menu_state *m, orow r[16]) {
   return n;
 }
 
-/* the graphics screen (MENU_GRAPHICS): what costs the GPU, and how the picture reaches the display */
-static int graphics_rows(menu_state *m, orow r[16]) {
+static const char *const ASPECT_NAME[MENU_ASPECTS] = { "FREE", "4:3", "16:9" };
+
+/* a page of the game options (MENU_GRAPHICS, m->opt_page): GAMEPLAY how the game plays, DISPLAY how the picture reaches the screen, GRAPHICS what costs the GPU */
+static int page_rows(menu_state *m, int page, orow r[16]) {
   int n = 0;
-  r[n++] = (orow){ "SMOOTH MOTION", "UNCAPS THE FRAME RATE TO THE SCREEN'S: EVEN MOTION ON 90/120/144 HZ SCREENS AND IN\nVERSUS. ADDS ONE FRAME OF DELAY", OK_SWITCH, &m->smooth_on }; /* (issue 57: looked for as "uncap"; the first row) */
-  r[n++] = (orow){ "TEXTURES", "HOW SHARP THE ROAD'S AND THE SCENERY'S TEXTURES STAY IN THE DISTANCE", OK_MIP, &m->mip };
-  if (m->aniso_row) r[n++] = (orow){ "ANISOTROPIC FILTERING", "KEEPS THE ROAD SHARP AT A GLANCING ANGLE. LOWER IS FASTER ON A WEAK GPU.\nTAKES FULL EFFECT AT THE NEXT START", OK_STEP, &m->aniso, 4, ANISO_NAME };
-  r[n++] = (orow){ "TAIL LIGHT TRAILS", "THE STREAKS THE CARS' TAIL LIGHTS LEAVE AS THEY MOVE ACROSS THE VIEW, AS IN THE ARCADE", OK_SWITCH, &m->trail_on };
-  r[n++] = (orow){ "DRAW DISTANCE", "HOW FAR AHEAD THE ROAD AND THE BUILDINGS ARE DRAWN. ARCADE IS THE ORIGINAL.\nFARTHER COSTS MORE GPU TIME", OK_STEP, &m->view_far, MENU_FAR_STEPS - 1, FAR_NAME };
-  r[n++] = (orow){ "REFLECTION", "CAR PAINT AND GLASS REFLECT THEIR SURROUNDINGS, AS IN THE ARCADE", OK_SWITCH, &m->over_on };
-  if (m->hq_rows) {
-    r[n++] = (orow){ "HD TEXTURES", "USE THE OPTIONAL UPSCALED TEXTURES", OK_SWITCH, &m->hd_tex };
-    r[n++] = (orow){ "WET ROAD", "ADDS SCREENSPACE REFLECTIONS TO THE ROAD SURFACE", OK_SWITCH, &m->wet_on };
-    r[n++] = (orow){ "ANTI-ALIASING", "MSAA: SMOOTHS HARD EDGES. OFF IS THE LIGHTEST. TAKES EFFECT AT THE NEXT START", OK_STEP, &m->aa_mode, 2, AA_NAME };
-    r[n++] = (orow){ "RESOLUTION SCALE", "HOW SHARP THE 3D IS DRAWN. LOWER IS FASTER ON A SLOW GPU", OK_STEP, &m->rscale, 6, RSCALE_NAME };
+  if (page == MENU_PAGE_GAMEPLAY) {
+    r[n++] = (orow){ "TIME LIMIT", "OFF: THE RACE TIMER STAYS AT 999 AND NEVER RUNS OUT. IN VERSUS THE HOST'S SETTING COUNTS", OK_SWITCH, &m->timer_on };
+    r[n++] = (orow){ "MILEAGE SCREEN", "SHOW THE MILEAGE TALLY AFTER A SINGLE PLAYER GAME", OK_SWITCH, &m->milage_on };
+    r[n++] = (orow){ "CAMERA SHAKE", "HOW MUCH THE VIEW SHAKES AT SPEED AND ON ROUGH ROAD. 0% KEEPS IT STEADY", OK_PCT, &m->cam_shake };
+    r[n++] = (orow){ "BACK MIRROR", "THE MIRROR SHOWN IN BUMPER CAMERA", OK_SWITCH, &m->bm_on };
+    r[n++] = (orow){ "ROTARY BUZZER", "THE TONE THE MAZDA ROTARY CARS SOUND AT THE REV LIMIT, AS IN THE ARCADE", OK_SWITCH, &m->rev_tone_on };
+  } else if (page == MENU_PAGE_DISPLAY) {
+    if (m->win_row) r[n++] = (orow){ "WINDOW MODE", "WINDOWED OR FULLSCREEN (F11 OR ALT+ENTER ANYTIME)", OK_WIN, &m->fullscreen };
+    if (m->aspect_row) r[n++] = (orow){ "ASPECT RATIO", "FREE FILLS THE SCREEN (A WIDER ONE SEES MORE AT THE SIDES). 4:3 IS THE ARCADE'S PICTURE,\n16:9 A WIDESCREEN'S: BLACK BARS FILL THE REST", OK_STEP, &m->aspect, MENU_ASPECTS - 1, ASPECT_NAME };
+    if (m->res_row) r[n++] = (orow){ "RESOLUTION", "TAKES EFFECT AT THE NEXT START", OK_RES, &m->hires };
+    r[n++] = (orow){ "SMOOTH MOTION", "UNCAPS THE FRAME RATE TO THE SCREEN'S: EVEN MOTION ON 90/120/144 HZ SCREENS AND IN\nVERSUS. ADDS ONE FRAME OF DELAY", OK_SWITCH, &m->smooth_on }; /* (issue 57: looked for as "uncap") */
+    if (m->fps_row) r[n++] = (orow){ "60 FPS LOCK", "ASKS FOR A 60 HZ SCREEN. HELPS ON 90/120 HZ PHONES THAT DROP TO 45 (ANDROID 11+)", OK_SWITCH, &m->lock60 };
+    if (m->win_row) r[n++] = (orow){ "BLACK LEVEL", "ADJUST THE PICTURE IF IT LOOKS WASHED OUT", OK_DISPLAY, NULL };
+  } else {
+    r[n++] = (orow){ "TEXTURES", "HOW SHARP THE ROAD'S AND THE SCENERY'S TEXTURES STAY IN THE DISTANCE", OK_MIP, &m->mip };
+    if (m->aniso_row) r[n++] = (orow){ "ANISOTROPIC FILTERING", "KEEPS THE ROAD SHARP AT A GLANCING ANGLE. LOWER IS FASTER ON A WEAK GPU.\nTAKES FULL EFFECT AT THE NEXT START", OK_STEP, &m->aniso, 4, ANISO_NAME };
+    r[n++] = (orow){ "DRAW DISTANCE", "HOW FAR AHEAD THE ROAD AND THE BUILDINGS ARE DRAWN. ARCADE IS THE ORIGINAL.\nFARTHER COSTS MORE GPU TIME", OK_STEP, &m->view_far, MENU_FAR_STEPS - 1, FAR_NAME };
+    r[n++] = (orow){ "REFLECTION", "CAR PAINT AND GLASS REFLECT THEIR SURROUNDINGS, AS IN THE ARCADE", OK_SWITCH, &m->over_on };
+    r[n++] = (orow){ "TAIL LIGHT TRAILS", "THE STREAKS THE OTHER CARS' TAIL LIGHTS LEAVE AS THEY MOVE ACROSS THE VIEW, AS IN THE ARCADE", OK_SWITCH, &m->trail_on };
+    if (m->hq_rows) {
+      r[n++] = (orow){ "HD TEXTURES", "USE THE OPTIONAL UPSCALED TEXTURES", OK_SWITCH, &m->hd_tex };
+      r[n++] = (orow){ "WET ROAD", "ADDS SCREENSPACE REFLECTIONS TO THE ROAD SURFACE", OK_SWITCH, &m->wet_on };
+      r[n++] = (orow){ "ANTI-ALIASING", "MSAA: SMOOTHS HARD EDGES. OFF IS THE LIGHTEST. TAKES EFFECT AT THE NEXT START", OK_STEP, &m->aa_mode, 2, AA_NAME };
+      r[n++] = (orow){ "RESOLUTION SCALE", "HOW SHARP THE 3D IS DRAWN. LOWER IS FASTER ON A SLOW GPU", OK_STEP, &m->rscale, 6, RSCALE_NAME };
+    }
   }
-  if (m->res_row) r[n++] = (orow){ "RESOLUTION", "TAKES EFFECT AT THE NEXT START", OK_RES, &m->hires };
-  if (m->win_row) r[n++] = (orow){ "WINDOW MODE", "WINDOWED OR FULLSCREEN (F11 OR ALT+ENTER ANYTIME)", OK_WIN, &m->fullscreen };
-  if (m->fps_row) r[n++] = (orow){ "60 FPS LOCK", "ASKS FOR A 60 HZ SCREEN. HELPS ON 90/120 HZ PHONES THAT DROP TO 45 (ANDROID 11+)", OK_SWITCH, &m->lock60 };
-  if (m->win_row) r[n++] = (orow){ "DISPLAY OPTIONS", "ADJUST THE PICTURE IF IT LOOKS WASHED OUT", OK_DISPLAY, NULL };
   return n;
 }
+static int graphics_rows(menu_state *m, orow r[16]) { return page_rows(m, m->opt_page, r); } /* (the page open) */
 
 static int debug_rows(menu_state *m, orow r[8]) {
   r[0] = (orow){ "INPUT READOUT", "THE STEERING, GAS AND BRAKE BARS AND THE RAW AXES WHILE DRIVING", OK_SWITCH, &m->readout_on };
@@ -2518,19 +2529,20 @@ static void option_back_to(menu_state *m, int kind) {
   int n = option_rows(m, o);
   option_enter(m);
   for (int i = 0; i < n; ++i)
-    if (o[i].kind == kind) m->focus = i;
+    if (o[i].kind == kind && (kind != OK_PAGE || o[i].max == m->opt_page)) m->focus = i; /* (a page: the one just left) */
 }
 
 /* the graphics screen (MENU_GRAPHICS): the game options' GRAPHICS button; its DISPLAY OPTIONS row opens the black level screen, which comes back here */
-static void graphics_enter(menu_state *m) {
+static void graphics_enter(menu_state *m, int page) {
   go(m, MENU_GRAPHICS);
+  m->opt_page = page >= 0 && page < MENU_PAGES ? page : MENU_PAGE_GRAPHICS;
   m->gfx_row = 0;
 }
 
 static void graphics_back_to(menu_state *m, int kind) { /* (the cursor on the row of the screen just left) */
   orow o[16];
   int n = graphics_rows(m, o);
-  graphics_enter(m);
+  graphics_enter(m, m->opt_page);
   for (int i = 0; i < n; ++i)
     if (o[i].kind == kind) m->gfx_row = i;
 }
@@ -2540,7 +2552,7 @@ static void display_enter(menu_state *m);
 static void graphics_step(menu_state *m, const menu_in *in) {
   if (in->back) {
     snd_menu(SND_CANCEL);
-    option_back_to(m, OK_GFX);
+    option_back_to(m, OK_PAGE);
     return;
   }
   orow r[16];
@@ -2556,9 +2568,15 @@ static void draw_graphics(const menu_state *m, int clock, int bars, float screen
   draw_back(ID.bg, clock % 600, 1);
   anm_draw(ID.line, clock % anm_frames(ID.line), 1);
   draw_bottom(bars, 1);
-  int tb = draw_title_bar(bars, 9);
+  /* the page's top bar title (menu_extra.bin's: GAMEPLAY's comes with a data folder made after it, its name in letters till then) */
+  const int page = m->opt_page;
+  int tb = draw_title_bar(bars, page == MENU_PAGE_GAMEPLAY ? 10 : page == MENU_PAGE_DISPLAY ? 7 : 9);
+  if (!tb) { /* (the bar all the same, its own words hidden, the name over it) */
+    anm_swap none = { anm_sprite(T_TOPBAR_MES), -1 };
+    draw_topbar(bars, 1, &none);
+  }
   hud_ui_begin(screen_w, screen_h);
-  if (!tb) hud_ui_text("GRAPHICS", 24.0f * k, 40.0f * k, 4.0f, 1, 1, 1, 1);
+  if (!tb) hud_ui_text(page == MENU_PAGE_GAMEPLAY ? "GAMEPLAY" : page == MENU_PAGE_DISPLAY ? "DISPLAY" : "GRAPHICS", 24.0f * k, 34.0f * k, 4.0f, 1, 1, 1, 1);
   hud_ui_end();
   orow r[16];
   int n = graphics_rows((menu_state *)m, r);
@@ -2604,6 +2622,7 @@ static void display_enter(menu_state *m) {
 static void display_step(menu_state *m, const menu_in *in) {
   if (in->back) {
     snd_menu(SND_CANCEL);
+    m->opt_page = MENU_PAGE_DISPLAY;
     graphics_back_to(m, OK_DISPLAY);
     return;
   }
@@ -2705,7 +2724,7 @@ static void option_step(menu_state *m, const menu_in *in) {
     int kind = m->focus >= 0 && m->focus < n ? r[m->focus].kind : OK_SUB;
     if (kind == OK_INFO) portinfo_enter(m);
     else if (kind == OK_RUMBLE) rumble_enter(m);
-    else if (kind == OK_GFX) graphics_enter(m);
+    else if (kind == OK_PAGE) graphics_enter(m, r[m->focus].max);
     else if (kind == OK_NET) net_enter(m);
     else hudopt_enter(m);
   }
@@ -5325,6 +5344,23 @@ static void back_to_modes(menu_state *m, int white) {
   m->tap = m->key = m->key_held = m->back = m->leaving = 0;
 }
 
+/* free drive left (its pause menu's EXIT, or back on its area vote): its game closed (app.c vs_menu, the versus screens left), back to the game mode select */
+static void free_drive_leave(menu_state *m, int white) {
+  m->vs.free = 0;
+  m->vs.connect = -1;
+  m->vs.day = m->vs.tuning = m->vs.tuned = 0;
+  m->tune_confirm = 0;
+  m->star_delta = 0;
+  m->finish_story = 0;
+  m->game = MENU_GAME_TA;
+  car_select_enter(m, MENU_GAME);
+  m->t = white ? FADE : 0;
+  m->bars = 1;
+  m->flash = white ? FLASH_LEN : 0;
+  m->tap = m->key = m->key_held = m->back = m->leaving = 0;
+  fprintf(stderr, "free drive: off\n");
+}
+
 static void back_from_race(menu_state *m, int white) {
   /* a story race goes back to the game mode select; one whose select runs a second race on
    * (menu_finish_story's next) to that race's title */
@@ -5342,17 +5378,7 @@ static void back_from_race(menu_state *m, int white) {
   }
   /* free drive over (its pause menu's EXIT): its game closed (app.c), back to the game mode select */
   if (m->vs.free && m->vs.state == MENU_VS_RACE) {
-    m->vs.free = 0;
-    m->vs.connect = -1;
-    m->star_delta = 0;
-    m->finish_story = 0;
-    m->game = MENU_GAME_TA;
-    car_select_enter(m, MENU_GAME);
-    m->t = white ? FADE : 0;
-    m->bars = 1;
-    m->flash = white ? FLASH_LEN : 0;
-    m->tap = m->key = m->key_held = m->back = m->leaving = 0;
-    fprintf(stderr, "free drive: off\n");
+    free_drive_leave(m, white);
     return;
   }
   /* an online versus back to its lobby (the class-up and the rest wait for the next race) */
@@ -10469,13 +10495,36 @@ static void vs_move(menu_state *m, const menu_in *in) {
     if (f < VS_BUTTONS) snd_menu(SND_CURSOR), m->vs.focus = f + 1;
     return;
   }
-  int step = in->dx ? in->dx : in->dy * (f < VS_KEYS && m->vs.kind == MENU_VS_NET ? 3 : 1);
-  for (int b = f + step; b >= 0 && b < VS_BUTTONS; b += step > 0 ? 1 : -1) {
-    if (!vs_visible(m, b)) continue;
-    snd_menu(SND_CURSOR);
-    m->vs.focus = b + 1;
-    return;
+  /* by place on screen (the d-pad's way), in this order: the nearest button that way in the focus's row (or column: the two overlapping across it), the
+   * nearest that way anywhere (its distance across counting double), round the row to its far end, round to the screen's far side. "That way" is past the
+   * focus's edge, so a wide button's neighbour above is not left of it. The lobby's CHANGE CAR and CUSTOMIZE CAR were last in the buttons' order: a long way
+   * down, no way round. */
+  const int dx = in->dx > 0 ? 1 : in->dx < 0 ? -1 : 0, dy = dx ? 0 : in->dy > 0 ? 1 : in->dy < 0 ? -1 : 0;
+  if (!dx && !dy) return;
+  float r[4];
+  vs_button(m, f, r);
+  const float fx = r[0] + 0.5f * r[2], fy = r[1] + 0.5f * r[3];
+  const float f_lo = dx ? r[1] : r[0], f_hi = dx ? r[1] + r[3] : r[0] + r[2];       /* (across the move) */
+  const float f_a0 = dx ? r[0] : r[1], f_a1 = dx ? r[0] + r[2] : r[1] + r[3];       /* (along it) */
+  int pick[4] = { -1, -1, -1, -1 }; /* in line that way, anywhere that way, in line round, anywhere round */
+  float score[4] = { 0 };
+  for (int b = 0; b < VS_BUTTONS; ++b) {
+    if (b == f || !vs_visible(m, b)) continue;
+    vs_button(m, b, r);
+    const float sign = (float)(dx ? dx : dy);
+    const float along = (dx ? r[0] + 0.5f * r[2] - fx : r[1] + 0.5f * r[3] - fy) * sign, across = fabsf(dx ? r[1] + 0.5f * r[3] - fy : r[0] + 0.5f * r[2] - fx);
+    const float lo = dx ? r[1] : r[0], hi = dx ? r[1] + r[3] : r[0] + r[2], a0 = dx ? r[0] : r[1], a1 = dx ? r[0] + r[2] : r[1] + r[3];
+    const int in_line = lo < f_hi - 1.0f && hi > f_lo + 1.0f, way = sign > 0 ? a0 >= f_a1 - 8.0f : a1 <= f_a0 + 8.0f;
+    const float s = way ? along + 2.0f * across : along + 0.25f * across; /* (round: the furthest back, along most negative) */
+    const int k = way ? (in_line ? 0 : 1) : (in_line ? 2 : 3);
+    if (pick[k] < 0 || s < score[k]) pick[k] = b, score[k] = s;
+    if (in_line && (pick[k + 1] < 0 || s < score[k + 1])) pick[k + 1] = b, score[k + 1] = s; /* (in line counts for anywhere too) */
   }
+  int best = -1;
+  for (int k = 0; k < 4 && best < 0; ++k) best = pick[k];
+  if (best < 0) return;
+  snd_menu(SND_CURSOR);
+  m->vs.focus = best + 1;
 }
 
 /* CHANGE CAR (1: the garage's cars, a car of the save only) and CUSTOMIZE CAR (2: the car's settings discs, DELETE CAR off) from the lobby: its game
@@ -10999,7 +11048,7 @@ static void vs_area_step(menu_state *m, const menu_in *in) {
     return;
   }
   /* the 20 s (debug_time_keep aside): the shown second's ti_count from 9 down */
-  if (m->vs.timer > 0) {
+  if (m->vs.timer > 0 && !m->vs.free) { /* (free drive: no time limit) */
     int was = (m->vs.timer + 59) / 60;
     m->vs.timer--;
     int now = (m->vs.timer + 59) / 60;
@@ -11112,8 +11161,8 @@ static void draw_vs_area(const menu_state *m, int clock, int bars, float screen_
   anm_draw_ex(ID.vs_course, area_frame(m), fade, dx, 0, sw, n);
   area_marks(m, clock, dx, fade);
   anm_swap mes = { anm_sprite(T_TOPBAR_MES), anm_sprite(A_TOPBAR) };
-  draw_topbar_timed(bars, fade, &mes);
-  vs_timer(m->vs.timer, bars, fade);
+  if (m->vs.free) draw_topbar(bars, fade, &mes); /* (free drive: no time limit, the infinity) */
+  else draw_topbar_timed(bars, fade, &mes), vs_timer(m->vs.timer, bars, fade);
   draw_bottom(bars, fade);
   if (!m->vs.voted && m->vs.area_final < 0) hud_draw_menu_keys(screen_w, screen_h, m->key_held, 1, 0);
   draw_vs_omakase(m, screen_w, screen_h);
@@ -11725,6 +11774,19 @@ static void step(menu_state *m) {
     vs_step(m, &in);
     return;
   }
+  /* free drive's votes (no one else in its game): back from the time of day to the area, from the area out to the game mode select */
+  if (back && m->vs.free && m->screen == MENU_BGM && m->vs.day && m->vs.day_final < 0 && !m->slide) {
+    snd_menu(SND_CANCEL);
+    m->vs.day = 0;
+    vs_area_enter(m);
+    m->bars = 1;
+    return;
+  }
+  if (back && m->vs.free && m->screen == MENU_VS_AREA && m->vs.area_final < 0) {
+    snd_menu(SND_CANCEL);
+    free_drive_leave(m, 0);
+    return;
+  }
   if (m->screen == MENU_VS_AREA) {
     vs_area_step(m, &in);
     return;
@@ -12011,7 +12073,16 @@ static void step(menu_state *m) {
     else car_select_enter(m, MENU_GAME);
     return;
   }
-  if (back && m->screen == MENU_SETTING && m->vs.tuning) return; /* (no way out of a race that is starting) */
+  if (back && m->screen == MENU_SETTING && m->vs.tuning) { /* (a versus: no way out of a race that is starting) */
+    if (m->vs.free && !m->vs.tuned) { /* free drive: back to its time of day vote */
+      snd_menu(SND_CANCEL);
+      m->vs.tuning = m->vs.tuned = 0;
+      m->tune_confirm = 0;
+      menu_vs_day_open(m);
+      m->bars = 1;
+    }
+    return;
+  }
   if (back && m->screen == MENU_SETTING && m->tune_confirm) {
     /* the pre-race check's back: the screen it came from */
     int from = m->tune_confirm;
@@ -12092,7 +12163,7 @@ static void step(menu_state *m) {
     return;
   }
   if (m->screen == MENU_SETTING) {
-    if (m->vs.tuning && m->vs.tune_timer > 0) m->vs.tune_timer--;
+    if (m->vs.tuning && m->vs.tune_timer > 0 && !m->vs.free) m->vs.tune_timer--; /* (free drive: no time limit) */
     if (setting_step(m, &in)) m->deciding = FADE;
     return;
   }

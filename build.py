@@ -644,9 +644,10 @@ def _generated_in_tools(rel):
     return rel == "tools/stage/barricades.txt" or rel.startswith("tools/vsdisc/")
 
 
-def tools_hash():
+def tools_hash(skip=(), only=None):
     """a fingerprint of everything that decides what the converted data and the generated sources look like: the converters and generators
-    (not the setup helpers, tests and Pi scripts). If it is unchanged since a build, that build's data is still valid."""
+    (not the setup helpers, tests and Pi scripts). If it is unchanged since a build, that build's data is still valid. skip: files left out
+    (core_hash); only: just these files (step_hash)."""
     h = hashlib.sha256()
     base = os.path.join(ROOT, "tools")
     for dp, dn, fn in os.walk(base):
@@ -654,11 +655,50 @@ def tools_hash():
         for f in sorted(fn):
             full = os.path.join(dp, f)
             rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
-            if f.endswith(".pyc") or rel.startswith(SKIP_HASH) or _generated_in_tools(rel):
+            if f.endswith(".pyc") or rel.startswith(SKIP_HASH) or _generated_in_tools(rel) or rel in skip or (only is not None and rel not in only):
                 continue
             h.update(rel.encode())
             h.update(open(full, "rb").read().replace(b"\r\n", b"\n"))
     return h.hexdigest()
+
+
+# Conversion steps cheap enough to redo alone (tools/pipeline.py convert --only <step>, seconds): the tools files only that step reads, and the data
+# files it writes. When nothing but these files changed since a build, the setup redoes those steps and copies their files into the build, instead of the
+# hour-long conversion. (A file another step reads too belongs to the core: changing it still converts everything.)
+STEP_ONLY = {"extras": (("tools/extrapack.py",), ("menu_extra.bin",))}
+_STEP_FILES = tuple(f for files, _ in STEP_ONLY.values() for f in files)
+
+
+def core_hash():
+    """tools_hash without the files of STEP_ONLY's steps"""
+    return tools_hash(skip=_STEP_FILES)
+
+
+def step_hash(name):
+    return tools_hash(only=STEP_ONLY[name][0])
+
+
+# Builds made before build-info.json had "core" and "steps": their "tools" fingerprint, the core fingerprint the tools had then, and the steps that bring
+# that build's data up to date. An entry counts only while the core is still that one (anything else changed since: the full conversion, as before).
+UPGRADES = {
+    # 1.1.0 (1ba50ff): since then only extrapack.py's new top bar title (GAMEPLAY)
+    "130b88ea6bd87ed21dd9497ec3a697da35efbdfab66c80c38e3e9935f6979136": ("d8a66d223346021521e4b592a2bb2e26395bb087b46ba7e765234fbc4734f511", ("extras",)),
+}
+
+
+def steps_to_redo(info):
+    """the STEP_ONLY steps that bring a build's data up to date ([] none: it is), or None when the whole conversion is needed"""
+    if not info:
+        return None
+    if info.get("tools") == tools_hash():
+        return []
+    core = core_hash()
+    if info.get("core") == core and isinstance(info.get("steps"), dict):
+        return [s for s in STEP_ONLY if info["steps"].get(s) != step_hash(s)]
+    up = UPGRADES.get(info.get("tools"))
+    if up and up[0] == core:
+        return list(up[1])
+    return None
 
 
 def read_info(folder):
@@ -675,7 +715,7 @@ def write_info(folder, md5, region, game=None):
     if which("git") and os.path.isdir(os.path.join(ROOT, ".git")):
         r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
         commit = r.stdout.strip() or None
-    json.dump({"tools": tools_hash(), "main_md5": md5, "region": region, "built": time.strftime("%Y-%m-%d %H:%M"), "source_commit": commit, "game_dir": game},
+    json.dump({"tools": tools_hash(), "core": core_hash(), "steps": {s: step_hash(s) for s in STEP_ONLY}, "main_md5": md5, "region": region, "built": time.strftime("%Y-%m-%d %H:%M"), "source_commit": commit, "game_dir": game},
               open(os.path.join(folder, "build-info.json"), "w", encoding="utf-8"), indent=1)
 
 
@@ -738,9 +778,13 @@ def last_game():
     return [g for _, g in sorted(found, reverse=True)]
 
 
-def refresh(game, target, opt, jobs):
-    """the quick update: the generated sources and the player, no data conversion"""
+def refresh(game, target, opt, jobs, steps=()):
+    """the quick update: the generated sources and the player; no data conversion but the quick steps asked for (STEP_ONLY: steps)"""
     pipeline("gen", game, "--phys")
+    for s in steps:
+        if s not in STEP_ONLY:
+            die("not a quick step: %s" % s)
+        pipeline("convert", game, "--only", s)
     build_exe(target, None, opt, jobs)
 
 
@@ -848,13 +892,18 @@ def wizard(folder, opt, jobs, full=False):
     dest = os.path.join(ROOT, "Super3DXPlus-" + region)
     info = read_info(dest)
     exe_name = "super3dx.exe" if target == "windows" else "super3dx"
-    can_update = (not full and info and info.get("main_md5") == md5 and info.get("tools") == tools_hash()
-                  and os.path.isfile(os.path.join(dest, exe_name)) and os.path.isdir(os.path.join(dest, "data")))
+    redo = steps_to_redo(info) if not full and info and info.get("main_md5") == md5 else None  # (the quick conversion steps the data needs: [] none, None all)
+    can_update = redo is not None and os.path.isfile(os.path.join(dest, exe_name)) and os.path.isdir(os.path.join(dest, "data"))
     if can_update:
         say("\nFound your earlier build: " + dest)
-        say("Built %s%s. The converted data is still valid (nothing that makes it has changed), so only the player needs rebuilding:" %
-            (info.get("built", "earlier"), (" from commit " + info["source_commit"]) if info.get("source_commit") else ""))
-        say("a few minutes, and your saves and data are not touched.")
+        built_when = (info.get("built", "earlier"), (" from commit " + info["source_commit"]) if info.get("source_commit") else "")
+        if redo:
+            say("Built %s%s. Most of its converted data is still valid; only a few small files (%s) are made again, with the player:" %
+                (built_when + (", ".join(f for s in redo for f in STEP_ONLY[s][1]),)))
+            say("a few minutes, not the hour-long conversion, and your saves are not touched.")
+        else:
+            say("Built %s%s. The converted data is still valid (nothing that makes it has changed), so only the player needs rebuilding:" % built_when)
+            say("a few minutes, and your saves and data are not touched.")
         if not yes("Update it now?"):
             return 1
     else:
@@ -870,6 +919,8 @@ def wizard(folder, opt, jobs, full=False):
     log = os.path.join(ROOT, "build", "logs", "setup-%s.txt" % time.strftime("%Y%m%d-%H%M%S"))
     say("(everything below is also saved in %s)\n" % os.path.relpath(log, ROOT))
     cmd = [sys.executable, os.path.abspath(__file__), "refresh" if can_update else "all", game, "--target", target, "-O" + opt, "-j", str(jobs)]
+    if can_update and redo:
+        cmd += ["--steps", ",".join(redo)]
     try:
         rc = run_logged(cmd, log)
     except KeyboardInterrupt:
@@ -886,6 +937,9 @@ def wizard(folder, opt, jobs, full=False):
         try:
             for f in ([exe_name, "SDL2.dll"] + ANGLE_DLLS if target == "windows" else [exe_name]):
                 shutil.copy2(os.path.join(built, f), os.path.join(dest, f))
+            for s in redo:  # (the data files the quick steps made again, into the build's data folder)
+                for f in STEP_ONLY[s][1]:
+                    shutil.copy2(os.path.join(ROOT, "data", f), os.path.join(dest, "data", f))
         except PermissionError:
             say("\nThe game could not be updated because a file is in use: close the game (and any window showing that folder) and run setup again.")
             return 1
@@ -958,6 +1012,7 @@ def main():
     ap.add_argument("-O", dest="opt", default="-O2", help="the optimisation flag (-O1 compiles quicker)")
     ap.add_argument("-j", dest="jobs", type=int, default=os.cpu_count() or 2, help="compiler processes at once")
     ap.add_argument("--no-media", action="store_true", help="data: skip the sounds, music and movies")
+    ap.add_argument("--steps", default="", help="refresh: these quick conversion steps too (comma separated, build.py STEP_ONLY)")
     ap.add_argument("--full", action="store_true", help="wizard: rebuild everything even if the earlier build is up to date")
     a = ap.parse_args()
     if a.cmd == "wizard":
@@ -991,7 +1046,7 @@ def main():
     if a.cmd == "refresh":
         if not a.arcade:
             die("refresh needs the arcade dump folder")
-        refresh(a.arcade, a.target, a.opt, a.jobs)
+        refresh(a.arcade, a.target, a.opt, a.jobs, [s for s in a.steps.split(",") if s])
         return
     if a.cmd == "doctor":
         doctor()

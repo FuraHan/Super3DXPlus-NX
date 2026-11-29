@@ -9,6 +9,8 @@
  * OpenGL ES; and its FRAME PACING: the hold only where the swap does not wait for the screen, the hold always, a wait for the GPU after each swap, a cap
  * a few frames under the refresh with no vsync (a G-Sync / FreeSync screen) */
 enum { MENU_PC_API_VULKAN, MENU_PC_API_D3D11, MENU_PC_API_OPENGL, MENU_PC_APIS };
+enum { MENU_ASPECT_FREE, MENU_ASPECT_4_3, MENU_ASPECT_16_9, MENU_ASPECTS }; /* (ASPECT RATIO) */
+enum { MENU_PAGE_GAMEPLAY, MENU_PAGE_DISPLAY, MENU_PAGE_GRAPHICS, MENU_PAGES }; /* (the game options' pages, one screen: MENU_GRAPHICS) */
 enum { MENU_PC_PACE_AUTO, MENU_PC_PACE_HOLD, MENU_PC_PACE_GPU_WAIT, MENU_PC_PACE_VRR_CAP, MENU_PC_PACES };
 
 #define MENU_VS_PLAYERS 4
@@ -85,7 +87,7 @@ typedef struct {
 
 /* The time attack ranking, the machine's (every save's runs): per course (the time attack slot, 0..14) the best runs, fastest first,
  * for the attract loop's ranking screen, the result's place and the console's RECORD TIME. */
-#define PORT_VERSION "1.1.0" /* the release's version, shown on the INFORMATION screen (and in CHANGELOG.md's heading) */
+#define PORT_VERSION "1.1.1" /* the release's version, shown on the INFORMATION screen (and in CHANGELOG.md's heading) */
 #define MENU_RANK_COURSES 15
 #define MENU_RANK_KEEP 30
 typedef struct {
@@ -245,6 +247,8 @@ typedef struct {
   /* and on an iPad (res_row, set by the app), the screen's resolution: 1024x768 (0) or the
    * Retina iPads' 2048x1536 (1), from the next start (main.m reads it from the options) */
   int res_row, hires, res_phone;
+  int aspect, aspect_row; /* the PC player's ASPECT RATIO (MENU_ASPECT_*, saved; FREE by default) and whether the display options have its row (app_aspect_row) */
+  int opt_page; /* the game options' page open (MENU_GRAPHICS: MENU_PAGE_*) */
   int black_lv; /* the PC player's BLACK LEVEL row (0 off .. 10): the picture's blacks pulled down, for a display or driver that lifts them */
   int fw_row; /* the Windows player's rows in the network options: the firewall and the log folder (app_firewall_row) */
   int win_row, fullscreen; /* the PC player's WINDOW MODE row (win_row), and the mode: 0 windowed, 1 fullscreen */

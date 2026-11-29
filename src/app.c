@@ -1510,6 +1510,8 @@ static int options_load(void) {
   if (n >= 3 && fscanf(f, " trails %d", &tr) == 1) G.menu.trail_on = tr != 0;
   int ct = 0; /* (CENTER TACH, after it: off unless the file says on) */
   if (n >= 3 && fscanf(f, " centertach %d", &ct) == 1) G.menu.center_tach = ct != 0;
+  int ar = 0; /* (ASPECT RATIO, after it: FREE unless the file says 4:3 or 16:9) */
+  if (n >= 3 && fscanf(f, " aspect %d", &ar) == 1 && ar >= 0 && ar < MENU_ASPECTS) G.menu.aspect = ar;
   fclose(f);
   if (n < 3) return 0;
   G.menu.aa_mode = have_g2 && g2[0] >= 0 && g2[0] <= 2 ? g2[0] : hq[5] ? 2 : 1;
@@ -1559,6 +1561,7 @@ static void options_save(void) {
   now[90] = G.menu.view_far;
   now[91] = G.menu.trail_on;
   now[92] = G.menu.center_tach;
+  now[93] = G.menu.aspect;
   now[12] = G.menu.aa_mode == 2; /* (the option line's 4X, as it was) */
   if (G.options_global && !memcmp(now, last, sizeof now)) return;
   char path[1100];
@@ -1604,6 +1607,7 @@ static void options_save(void) {
   fprintf(f, "farview %d\n", now[90]);
   fprintf(f, "trails %d\n", now[91]);
   fprintf(f, "centertach %d\n", now[92]);
+  fprintf(f, "aspect %d\n", now[93]);
   fclose(f);
   memcpy(last, now, sizeof last);
   G.options_global = 1;
@@ -2307,6 +2311,8 @@ void app_set_fullscreen(int on) {
 }
 void app_toggle_fullscreen(void) { app_set_fullscreen(!G.menu.fullscreen); }
 void app_window_row(int on) { G.menu.win_row = on != 0; }
+void app_aspect_row(int on) { G.menu.aspect_row = on != 0; }
+int app_aspect(void) { return G.menu.aspect; }
 void app_loader_row(int on) { G.menu.loader_row = on != 0; }
 void app_pc_row(int on) { G.menu.pc_row = on != 0; }
 int app_pc_pace(void) { return G.menu.pc_pace; }
@@ -2402,7 +2408,7 @@ void app_key(int key, int down) {
   }
   if (key == APP_KEY_FLASH) { /* (held: the headlights flash while it is, from the press) */
     /* a press starts three blinks; holding does not repeat them, and a press while they run does nothing: the next three need a press of their own */
-    if (down && app_racing() && G.vs_race && !G.flash_on) G.flash_on = 1, G.flash_t0 = G.car.lamp_tick;
+    if (down && app_racing() && !G.flash_on) G.flash_on = 1, G.flash_t0 = G.car.lamp_tick;
     return;
   }
   if (!down || !app_racing()) return;
@@ -4286,7 +4292,7 @@ static void vs_tune(menu_state *m, const net_lobby *l, double now) {
   int all = m->vs.tuned;
   for (int i = 0; i < m->vs.n; ++i)
     if (i != l->me) all &= l->player[i].status >= MENU_VS_TUNED && l->player[i].status < MENU_VS_TUNED + 2;
-  if ((all || now - G.vs_tune_at > VS_TUNE_LIMIT) && now - G.vs_day_started >= 2.0) {
+  if ((all || (!m->vs.free && now - G.vs_tune_at > VS_TUNE_LIMIT)) && now - G.vs_day_started >= 2.0) { /* (free drive: no time limit) */
     G.vs_day_started = now;
     net_start(m->vs.ramp | m->vs.day_final << 7 | (m->timer_on && !m->vs.free ? 0 : 1) << 6, m->vs.km, G.vs_song); /* (bit 6: the host's TIME LIMIT off) */
   }
@@ -6014,7 +6020,7 @@ void app_frame(float dt) {
   if (in.gear) pend_gear = in.gear;
   in.shift_up = pend_up, in.shift_down = pend_down, in.gear = pend_gear;
   { static int ev = -2; if (ev == -2) ev = getenv("MT3DX_SHAKE") ? atoi(getenv("MT3DX_SHAKE")) : -1; int sh = ev >= 0 ? ev : G.menu.cam_shake; /* (the roof view is the arcade's own camera in smooth motion too: not blended between steps (interp_alpha below), and not held on the car, so its shake is as at 60 Hz, by this option) */ car_shake(sh), car_shake_slow(0); } /* (MT3DX_SHAKE=n: this run's camera shake, whatever the option says) */
-  if (G.flash_on && (!G.vs_race || (G.car.lamp_tick - G.flash_t0) / 6 >= 6)) G.flash_on = 0; /* (three blinks of 0.2 s: off 0.1 s, on 0.1 s) */
+  if (G.flash_on && (G.car.lamp_tick - G.flash_t0) / 6 >= 6) G.flash_on = 0; /* (three blinks of 0.2 s: off 0.1 s, on 0.1 s) */
   in.flash = G.flash_on && !G.paused && ((G.car.lamp_tick - G.flash_t0) / 6) % 2 == 0;
   for (int i = 0; i < steps; ++i) {
     if (G.interp && i == steps - 1) pose_get(&G.car, &pose_prev), pose_prev_ok = 1; /* (the state the last step starts from) */
@@ -6056,7 +6062,7 @@ void app_frame(float dt) {
     }
     /* the tail lamps' trails (CTailLampTrail, each car's lamp source: clRaceThread::race lets them make trail while racing) */
     if (G.menu.trail_on) {
-      trail_step(0, G.car.body, G.race_pack, G.aero_set, G.car.cam_view, 1);
+      trail_step(0, G.car.body, G.race_pack, G.aero_set, G.car.cam_view, 0); /* (not the player's own car: only the others leave trails) */
       for (int k = 0; k < CAR_RIVALS && 1 + k < TRAIL_SLOTS; ++k)
         trail_step(1 + k, G.car.rival_body[k], G.rival_pack[k], G.vs_race ? G.rival_dress[k].aero : 0, G.car.cam_view,
                    G.car.rival_shown[k] && G.rival_model[k] && k < G.n_rival);

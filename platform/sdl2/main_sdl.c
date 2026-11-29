@@ -61,6 +61,7 @@ static struct {
   volatile int fs_want, fs_now; /* the window mode the app wants (0 windowed, 1 fullscreen) and the one the window is in: the event thread switches it */
   int fs_cli;                    /* --fullscreen on the command line */
   volatile int resized; /* the window changed size: the game thread tells the app (app_resize) between frames */
+  volatile int aspect;  /* ASPECT RATIO (app_aspect, menu.h MENU_ASPECT_*): 0 FREE, 1 4:3, 2 16:9 (the game thread takes it from the app) */
   char data_dir[1024], save_dir[1024];
   const char *bgm;
   int fail;
@@ -324,6 +325,8 @@ static void script_check(double t) {
   }
 }
 static void fit_window(int ww, int wh, int *fw, int *fh);
+static int boxed(void);
+static void fit_offset(int ww, int wh, int fw, int fh, int *ox, int *oy);
 
 /* ---- the game thread ---- */
 
@@ -522,8 +525,8 @@ static void lv_ensure(int w, int h) {
   LV.w = w, LV.h = h;
 }
 
-/* the frame in the texture onto the window's bottom left w x h (the game's GL state is put back after) */
-static void lv_present(int level, int w, int h, int win_w, int win_h) {
+/* the frame in the texture onto the window's w x h at (ox, oy) from its lower left, black round it (the game's GL state is put back after) */
+static void lv_present(int level, int w, int h, int win_w, int win_h, int ox, int oy) {
   GLint prog, abuf, vao, tex, vp[4], act;
   GLboolean blend, depth, stencil, cull, scissor, dither;
   glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
@@ -541,7 +544,7 @@ static void lv_present(int level, int w, int h, int win_w, int win_h) {
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
-  glViewport(0, 0, w, h);
+  glViewport(ox, oy, w, h);
   float b = (float)level * 0.0125f, white = 1.0f - 1.25f * b;
   glBindVertexArrayOES(0);
   glUseProgram(LV.prog);
@@ -661,6 +664,7 @@ static int game(void *arg) {
     return 0;
   }
   if (P.fs_cli) app_set_fullscreen(1); /* (the command line over the saved mode) */
+  if (!CRT.on) app_aspect_row(1); /* (the display options' ASPECT RATIO: every desktop player, the Pi's fullscreen too; a CRT run is its own 4:3) */
 #ifdef WMMT_MACOS
   app_loader_row(1); /* (BACKGROUND LOADING: the Mac is arm64 too, outside the block below) */
 #endif
@@ -693,6 +697,10 @@ static int game(void *arg) {
       start_at = now_s() + 1.0;
       app_press_start();
     }
+    {
+      const int asp = CRT.on ? 0 : app_aspect();
+      if (asp != P.aspect) P.aspect = asp, P.resized = 1, fprintf(stderr, "aspect ratio: %s\n", asp == 1 ? "4:3" : asp == 2 ? "16:9" : "FREE");
+    }
     if (P.resized) { /* the window changed: the app's framebuffer and its wide-screen layout follow */
       P.resized = 0;
       fit_window(P.win_w, P.win_h, &fb_w, &fb_h);
@@ -722,8 +730,9 @@ static int game(void *arg) {
     last = now;
     int level = CRT.on ? 0 : app_black_level();
     if (getenv("MT3DX_BLACK")) level = atoi(getenv("MT3DX_BLACK")); /* test: this black level */
-    if (level > 0) lv_ensure(fb_w, fb_h);
-    glBindFramebuffer(GL_FRAMEBUFFER, CRT.on ? CRT.fbo : level > 0 ? LV.fbo : 0);
+    const int off = level > 0 || (boxed() && !CRT.on); /* (the frame drawn off the window first: the black level's pass, or the aspect ratio's place in the middle) */
+    if (off) lv_ensure(fb_w, fb_h);
+    glBindFramebuffer(GL_FRAMEBUFFER, CRT.on ? CRT.fbo : off ? LV.fbo : 0);
     if (getenv("MT3DX_TAP")) tap_check(now - run0);
     if (getenv("MT3DX_SCRIPT")) script_check(now - run0);
     if (getenv("MT3DX_AUTODRIVE") && app_racing()) { /* tests: the accelerator held in a race, the brake from MT3DX_BRAKE_AT s of the run on */
@@ -786,8 +795,12 @@ static int game(void *arg) {
       if (strcmp(now, last)) fprintf(stderr, "bgm playing: %s\n", now), snprintf(last, sizeof last, "%s", now);
     }
     bgm_level(app_bgm_level());
-    if (movie_active()) movie_draw(CRT.on || level > 0 ? fb_w : P.win_w, CRT.on || level > 0 ? fb_h : P.win_h); /* (over the frame, in the texture the CRT pass takes) */
-    if (level > 0 && !CRT.on) lv_present(level, fb_w, fb_h, P.win_w, P.win_h); /* (before the shot: it sees what the window gets) */
+    if (movie_active()) movie_draw(CRT.on || off ? fb_w : P.win_w, CRT.on || off ? fb_h : P.win_h); /* (over the frame, in the texture the CRT pass takes) */
+    if (off && !CRT.on) { /* (before the shot: it sees what the window gets) */
+      int ox, oy;
+      fit_offset(P.win_w, P.win_h, fb_w, fb_h, &ox, &oy);
+      lv_present(level, fb_w, fb_h, P.win_w, P.win_h, ox, oy);
+    }
     if (getenv("MT3DX_SHOT")) shot_check(now_s() - run0); /* (the movie too; in the CRT mode the game's own 640x480) */
     if (CRT.on) crt_present(P.win_w, P.win_h);
     int smooth = app_smooth(); /* (a race drawn with smooth motion: a frame every refresh of the display, not 60 a second) */
@@ -1099,21 +1112,37 @@ static void pad_axis(int axis, int v) {
 static void fit_window(int ww, int wh, int *fw, int *fh) {
   *fw = ww > 1 ? ww : 1;
   *fh = wh > 1 ? wh : 1;
+  if (P.aspect == 1 || P.aspect == 2) { /* ASPECT RATIO 4:3 or 16:9: the largest of that shape the window holds (fit_offset puts it in the middle) */
+    const long aw = P.aspect == 1 ? 4 : 16, ah = P.aspect == 1 ? 3 : 9;
+    if ((long)*fw * ah > (long)*fh * aw) *fw = (int)(*fh * aw / ah);
+    else *fh = (int)(*fw * ah / aw);
+    if (*fw < 1) *fw = 1;
+    if (*fh < 1) *fh = 1;
+    return;
+  }
   if ((long)*fw * 3 < (long)*fh * 4) *fh = *fw * 3 / 4 > 0 ? *fw * 3 / 4 : 1;
+}
+/* where the game's part sits in the window, from its lower left: FREE at the corner (a taller window keeps it at the bottom), 4:3 and 16:9 in the middle */
+static int boxed(void) { return P.aspect == 1 || P.aspect == 2; }
+static void fit_offset(int ww, int wh, int fw, int fh, int *ox, int *oy) {
+  *ox = boxed() ? (ww - fw) / 2 : 0;
+  *oy = boxed() ? (wh - fh) / 2 : 0;
 }
 
 /* a mouse position in the layout's px, as the touch screen gives them: x from -edge on a wide window */
 static float to_layout_x(int x) {
-  int fw, fh;
+  int fw, fh, ox, oy;
   fit_window(P.win_w, P.win_h, &fw, &fh);
+  fit_offset(P.win_w, P.win_h, fw, fh, &ox, &oy);
   float width = (float)fw * LAYOUT_H / (float)fh, edge = (width - LAYOUT_W) * 0.5f;
   if (edge < 1.0f) edge = 0;
-  return (float)x * (LAYOUT_W + 2.0f * edge) / (float)fw - edge;
+  return (float)(x - ox) * (LAYOUT_W + 2.0f * edge) / (float)fw - edge;
 }
 static float to_layout_y(int y) {
-  int fw, fh;
+  int fw, fh, ox, oy;
   fit_window(P.win_w, P.win_h, &fw, &fh);
-  return (float)(y - (P.win_h - fh)) * LAYOUT_H / (float)fh;
+  fit_offset(P.win_w, P.win_h, fw, fh, &ox, &oy);
+  return (float)(y - (P.win_h - oy - fh)) * LAYOUT_H / (float)fh;
 }
 
 #if defined(_WIN32) && !defined(WMMT_NO_AUTO_ANGLE)

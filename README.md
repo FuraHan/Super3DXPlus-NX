@@ -76,8 +76,7 @@ sdmc:/
 
 ---
 
-## Credits & License
-
-- **Nintendo Switch Port (Super3DXPlus-NX / NSwitch3DX+):** [Holymagi](https://github.com/Holymagi)
-- **Upstream Projects:** Super3DX+ & Re3DX+ contributors — see [NOTICE.md](NOTICE.md) for full attributions.
-- **License:** Distributed under the MIT License — see [LICENSE](LICENSE) for details.
+### 📜 Credits & License
+- **Nintendo Switch Port (Super3DXPlus-NX / NSwitch3DX+):** Holymagi
+- **Upstream Projects (Super3DX+ & Re3DX+):** [smolderyguest](<https://github.com/smolderyguest/Super3DXPlus>), [Allannn-sudo](<https://github.com/Allannn-sudo>), & other contributors — see `NOTICE.md` for full attributions.
+- **License:** Distributed under the **MIT License** — see `LICENSE` for details.

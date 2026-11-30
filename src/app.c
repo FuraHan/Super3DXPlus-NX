@@ -236,6 +236,7 @@ static struct {
   wpk_scene mini;
   unsigned char mini_visible[MINI_OBJECTS];
   const mini_course *mini_shown; /* the card it shows (NULL off the course selects) */
+  int mini_objects;              /* the pack's objects (minicourse.names' lines) */
   float mini_from[2][3];         /* the camera and aim it moves from */
   int mini_move, mini_frame;
   car_state car;
@@ -488,6 +489,16 @@ static void perf_frame(float dt, int steps, double phys, double render, int warm
   /* 1080p at 60 before any effect: over 3 of 120 frames missing their vsync (a
    * chunk's first draw aside) gives up the next of render_hq's costs; 1200 frames without a
    * miss take one back, unless the level above missed again soon after its last return */
+  { /* test: MT3DX_HQ_STEP=<s>:<level> render_hq's level set at the race's second s, as the frame rate's governor would (what changes with it) */
+    static float at = -2.0f;
+    static int lv;
+    if (at == -2.0f) at = getenv("MT3DX_HQ_STEP") && sscanf(getenv("MT3DX_HQ_STEP"), "%f:%d", &at, &lv) == 2 ? at : -1.0f;
+    if (at >= 0.0f && G.race_time >= at) {
+      G.gov_level = G.gov_floor = render_hq_level(lv);
+      fprintf(stderr, "test: render_hq level %d at %.1f s\n", G.gov_level, (double)G.race_time);
+      at = -1.0f;
+    }
+  }
   if (G.console) {
     G.gov_slow += dt > 1.25f / 60.0f && !rp->new_chunks && !warmed;
     if (G.gov_since_up) G.gov_since_up++; /* (0: never went up) */
@@ -580,6 +591,28 @@ static int same_name(const char *a, const char *b) {
     if (*q == ':') b = q + 1;
   while (*a && *a == *b) a++, b++;
   return *a == *b;
+}
+
+/* Hakone's arrow boards (hk_coursearrow_distribution.igb, hk_for and hk_back): no movie processor as the other maps' boards have
+ * (tools/stage/pack.py's flipbook), but an igTransformSequence1_5 on the texture matrix, the same for both: 30 keys, each value held
+ * from 0.1 s x k to the next (0.0833 s in, then the step), a loop of 1.5 s. Each moves the board's UV window (u 0..0.5, v 0.75..1:
+ * the sheet's top left cell, every chevron dim) to one of the sheet's 2 x 4 cells, where one chevron is lit; without it the boards
+ * showed that dim cell only, drawn additive (SRC_ALPHA, ONE), hard to see. The keys' 0.1 s a step was far too fast against the
+ * arcade (by eye: its own times, in ns as the miniature course's, which play right): played at half that, 0.2 s a step, a 3 s loop;
+ * MT3DX_HK_ARROW_SPEED (a multiple of the keys' rate, 0.5 by default) to try others. */
+static void hk_arrow_uv(float t, float *u, float *v) {
+  static const signed char KEY[15][2] = { { 0, 0 }, { 0, -1 }, { 0, -2 }, { 0, -3 }, { 2, 0 }, { 2, -1 }, { 0, -3 }, { 2, 0 },
+                                          { 2, -1 }, { 0, -3 }, { 2, 0 }, { 2, -1 }, { 2, -2 }, { 2, -3 }, { 0, 0 } }; /* (u, v) x 0.25 */
+  static float speed = -1.0f;
+  if (speed < 0) {
+    const char *e = getenv("MT3DX_HK_ARROW_SPEED");
+    speed = e && atof(e) > 0.01 ? (float)atof(e) : 0.5f;
+    fprintf(stderr, "Hakone's arrow boards: their chase at %.2f x the keys' rate (%.2f s a step)\n", speed, 0.1f / speed);
+  }
+  int k = (int)(fmodf(t < 0 ? 0 : t * speed, 1.5f) * 10.0f);
+  k = k < 0 ? 0 : k > 14 ? 14 : k;
+  *u = (float)KEY[k][0] * 0.25f;
+  *v = (float)KEY[k][1] * 0.25f;
 }
 
 static void load_pause(void);
@@ -1512,6 +1545,10 @@ static int options_load(void) {
   if (n >= 3 && fscanf(f, " centertach %d", &ct) == 1) G.menu.center_tach = ct != 0;
   int ar = 0; /* (ASPECT RATIO, after it: FREE unless the file says 4:3 or 16:9) */
   if (n >= 3 && fscanf(f, " aspect %d", &ar) == 1 && ar >= 0 && ar < MENU_ASPECTS) G.menu.aspect = ar;
+  int tv = -1; /* (VOLUME > TRAFFIC, after it: 0..10, 5 the arcade's level; a file from before keeps the default) */
+  if (n >= 3 && fscanf(f, " traffic_vol %d", &tv) == 1 && tv >= 0 && tv <= 10) G.menu.vol[6] = tv;
+  int tyv = -1; /* (VOLUME > TIRES, after it: 0..10, 5 the arcade's level; a file from before keeps the default) */
+  if (n >= 3 && fscanf(f, " tires_vol %d", &tyv) == 1 && tyv >= 0 && tyv <= 10) G.menu.vol[7] = tyv;
   fclose(f);
   if (n < 3) return 0;
   G.menu.aa_mode = have_g2 && g2[0] >= 0 && g2[0] <= 2 ? g2[0] : hq[5] ? 2 : 1;
@@ -1562,6 +1599,8 @@ static void options_save(void) {
   now[91] = G.menu.trail_on;
   now[92] = G.menu.center_tach;
   now[93] = G.menu.aspect;
+  now[94] = G.menu.vol[6];
+  now[95] = G.menu.vol[7];
   now[12] = G.menu.aa_mode == 2; /* (the option line's 4X, as it was) */
   if (G.options_global && !memcmp(now, last, sizeof now)) return;
   char path[1100];
@@ -1608,6 +1647,8 @@ static void options_save(void) {
   fprintf(f, "trails %d\n", now[91]);
   fprintf(f, "centertach %d\n", now[92]);
   fprintf(f, "aspect %d\n", now[93]);
+  fprintf(f, "traffic_vol %d\n", now[94]);
+  fprintf(f, "tires_vol %d\n", now[95]);
   fclose(f);
   memcpy(last, now, sizeof last);
   G.options_global = 1;
@@ -2198,6 +2239,15 @@ int app_init(const char *data_dir, int fb_width, int fb_height, float screen_w, 
   snprintf(path, sizeof path, "%s/minicourse.wpk", data_dir);
   if (wpk_load(&G.mini, path) == 0) G.mini.two_sided = 1;
   else fprintf(stderr, "no %s, no 3D map on the course selects\n", path);
+  { /* its objects (minicourse.names, a line each): a pack from before the story's cards has fewer than the header names */
+    snprintf(path, sizeof path, "%s/minicourse.names", data_dir);
+    FILE *f = fopen(path, "rb");
+    int c, lines = 0;
+    while (f && (c = fgetc(f)) != EOF) lines += c == '\n';
+    if (f) fclose(f);
+    G.mini_objects = lines;
+    if (lines < MINI_OBJECTS) fprintf(stderr, "minicourse: %d of %d objects (data from before the story select's map: run the setup again)\n", lines, MINI_OBJECTS);
+  }
   snprintf(path, sizeof path, "%s/aura.wpk", data_dir);
   if (wpk_load(&G.aura, path) == 0) G.aura.two_sided = 1;
   else fprintf(stderr, "no %s, no aura round the car\n", path);
@@ -2393,6 +2443,7 @@ void app_input(int kind, int code, int down, int repeat) {
     return;
   }
   if (race >= 0 && !down) app_key(RACE_KEY[race], 0); /* a key let go after the race has ended */
+  if (race >= 0 && down && !repeat && RACE_KEY[race] == APP_KEY_FLASH) G.menu.act_interrupt = 1; /* (the interrupt switch's job in the menus: menu.c) */
   int menu = bind_lookup(BIND_MENU, kind, code);
   if (down && menu >= 0 && (!repeat || menu <= BM_DOWN)) app_menu_action(menu); /* (BM_* are MENU_ACT_*'s order) */
 }
@@ -2466,6 +2517,14 @@ static float master_level(void) {
   static int quiet = -1;
   if (quiet < 0) quiet = !getenv("MT3DX_AUDIO") && (getenv("MT3DX_SCRIPT") || getenv("MT3DX_SHOT") || getenv("MT3DX_AUTOQUIT"));
   return quiet ? 0.0f : (float)G.menu.vol[0] * 0.1f;
+}
+
+/* OPTION > VOLUME's levels into the mixer (each frame, and at once as the volume screen changes one, before its sound) */
+void app_volume_now(void) {
+  snd_set_volume(master_level(), (float)G.menu.vol[1] * 0.1f, (float)G.menu.vol[3] * 0.1f);
+  snd_set_balance((float)G.menu.vol[4] * 0.2f, (float)G.menu.vol[5] * 0.2f); /* (its ENGINE and TURBO rows: 5 = 1.0) */
+  snd_set_traffic((float)G.menu.vol[6] * 0.2f); /* (its TRAFFIC row: 5 = the arcade's level) */
+  snd_set_tires((float)G.menu.vol[7] * 0.2f); /* (its TIRES row: 5 = the arcade's level) */
 }
 
 float app_bgm_level(void) { return (G.in_menu ? 1.0f : menu_bgm_level(&G.menu)) * master_level() * (float)G.menu.vol[2] * 0.1f; }
@@ -3488,6 +3547,7 @@ static void menu_draw3d(void *ctx) {
   for (int k = 0; k < 3; ++k) rp.ambient[k] += render_look_get()->menu_car_ambient;
   /* all the cars at once, not each as it comes in (load_step hurries them meanwhile) */
   if (!scene_ready(s)) return;
+  glDepthMask(GL_TRUE);
   glClear(GL_DEPTH_BUFFER_BIT);
   wpk_scene *scene[MENU_MAX_CARS];
   for (int i = 0; i < s->n; ++i) {
@@ -3638,11 +3698,15 @@ static int mini_draw(void *ctx, float fade) {
   const menu_state *m = ctx;
   const int ticks = mini_ticks();
   int card = m->sel;
-  int ten = m->screen == MENU_TEN_COURSE, vs = m->screen == MENU_VS_AREA;
+  int ten = m->screen == MENU_TEN_COURSE, vs = m->screen == MENU_VS_AREA, st = m->screen == MENU_ST_RIVAL;
   if (vs) card = m->vs.item;
-  if (!G.mini.n_batch || card < 0 || card >= (vs ? MINI_VS_CARDS : ten ? MINI_TEN_CARDS : MINI_TA_CARDS)) return 0;
-  const mini_course *mc = vs ? &MINI_VS[card] : ten ? &MINI_TEN[card] : &MINI_TA[card];
+  if (st) card = menu_story_mini(m);
+  if (!G.mini.n_batch || card < 0 || card >= (st ? MINI_ST_CARDS : vs ? MINI_VS_CARDS : ten ? MINI_TEN_CARDS : MINI_TA_CARDS)) return 0;
+  const mini_course *mc = st ? &MINI_ST[card] : vs ? &MINI_VS[card] : ten ? &MINI_TEN[card] : &MINI_TA[card];
   if (!mc->on) return 0;
+  /* (a data folder from before the story's cards: its pack has fewer objects than the header names; nothing drawn rather than another's) */
+  if (mc->map >= G.mini_objects || mc->course >= G.mini_objects || mc->macula >= G.mini_objects || mc->gradation >= G.mini_objects ||
+      mc->runlight >= G.mini_objects) return 0;
   if (mc != G.mini_shown) {
     if (G.mini_shown) {
       memcpy(G.mini_from[0], G.mini_shown->eye, sizeof G.mini_from[0]);
@@ -3662,7 +3726,7 @@ static int mini_draw(void *ctx, float fade) {
     at[i] = G.mini_from[1][i] + (mc->at[i] - G.mini_from[1][i]) * k;
   }
   float aspect = (float)G.fb_w / (float)G.fb_h;
-  float fovy = 2.0f * atanf(tanf(mc->fov * 0.5f) / (4.0f / 3.0f)); /* (the map's own angle across: 30 degrees for Tokyo's and Fukuoka's, 73 for the others') */
+  float fovy = 2.0f * atanf(tanf(mc->fov * 0.5f) / (4.0f / 3.0f)); /* (the map's own angle across: 30 degrees for Tokyo's and Fukuoka's, 73 for the others', 30 for every map of the story's rival select) */
   mat4 proj = mat4_perspective(fovy, aspect, 5.0f, 20000.0f);
   const float up[3] = { 0, 1, 0 };
   mat4 view = mat4_look_at(eye, at, up);
@@ -3671,6 +3735,7 @@ static int mini_draw(void *ctx, float fade) {
   /* the fade as fog: black by 1 - fade wherever it is */
   render_params rp = { .fog_far = 1e7f * fade, .fog_near = 1e7f * fade - 1e7f, .range = { 1e9f, 1e9f, 1e9f },
                        .object_visible = G.mini_visible, .n_objects = MINI_OBJECTS };
+  glDepthMask(GL_TRUE);
   glClear(GL_DEPTH_BUFFER_BIT);
   render_begin(&rp);
   memset(G.mini_visible, 0, sizeof G.mini_visible);
@@ -5104,8 +5169,7 @@ static void menu_frame(float dt, double frame_start) {
       { /* GRAPHICS > DRAW DISTANCE: the maps' draw ranges and the far plane */
         const int s = G.menu.view_far >= 0 && G.menu.view_far < MENU_FAR_STEPS ? G.menu.view_far : 0;
         for (int i = 0; i < 3; ++i) G.rp.range[i] = G.range_base[i] * MENU_FAR_K[s];
-        G.view_far = 20000.0f * MENU_FAR_K[s];
-        if (s) fprintf(stderr, "graphics: draw distance x%.1f (ranges %.0f %.0f %.0f, far %.0f)\n", MENU_FAR_K[s], G.rp.range[0], G.rp.range[1], G.rp.range[2], G.view_far);
+        G.view_far = 20000.0f * MENU_FAR_K[s];        if (s) fprintf(stderr, "graphics: draw distance x%.1f (ranges %.0f %.0f %.0f, far %.0f)\n", MENU_FAR_K[s], G.rp.range[0], G.rp.range[1], G.rp.range[2], G.view_far);
       }
       hud_set_tune(car_tune_hp(CARDB_CARS[G.menu.maker][G.menu.car].hp, power), car_tune_grade(power, handling));
       hud_set_class(G.menu.class_car[G.menu.maker][menu_slot(&G.menu)]);
@@ -5449,7 +5513,7 @@ static void draw_backmirror(const car_state *c, int movie) {
       render_blend_pass(pass == WPK_BLEND);
       wpk_draw(sky, &sky_vp, &sky_m, sky_eye, pass, &sky_rp);
     }
-    render_blend_pass(0);
+    render_blend_pass(0); /* (depth writes on: the clear keeps to the mask) */
     glClear(GL_DEPTH_BUFFER_BIT);
     rp.draws += sky_rp.draws;
     rp.triangles += sky_rp.triangles;
@@ -5701,8 +5765,7 @@ void app_frame(float dt) {
       applied = a;
     }
   }
-  snd_set_volume(master_level(), (float)G.menu.vol[1] * 0.1f, (float)G.menu.vol[3] * 0.1f); /* (OPTION > VOLUME) */
-  snd_set_balance((float)G.menu.vol[4] * 0.2f, (float)G.menu.vol[5] * 0.2f); /* (its ENGINE and TURBO rows: 5 = 1.0) */
+  app_volume_now();
   G.frame_start = frame_start;
   render_look_poll();
   anm_trim();
@@ -5961,6 +6024,21 @@ void app_frame(float dt) {
     fast_display = 1;
   } else {
     steps = arcade_steps(dt);
+    /* Out of a run of catch-up frames: a frame late by a refresh runs two steps the next, and two steps (the physics' twice, some 7 ms on
+     * the Retroid) with a frame grown heavy could cost more than the refresh too: late again, two steps again, 30 fps for the rest of the race
+     * though one step a frame fitted (a story race on Tokyo's night, 13 ms a frame with one step, 19 with two). After three such frames in
+     * a row one runs a single step: the game gives up a 60th of a second once and is back at one step a frame. A device that cannot keep 60
+     * at all tries it again only every 2 s (at most a 120th of the game's time given up). Not in a versus: it keeps the others' pace. */
+    static int catchup, since_drop = 1000;
+    since_drop++;
+    catchup = steps >= 2 ? catchup + 1 : 0;
+    if (catchup >= 3 && since_drop >= 120 && !G.vs_race && !fast_display && !getenv("MT3DX_NOBREAK")) {
+      if (G.perf) fprintf(G.perf, "%7.2fs frame rate: %d frames in a row ran %d steps: one step this frame, to get back to one a frame\n",
+                          G.race_time, catchup, steps);
+      fprintf(stderr, "frame rate: %d frames in a row ran %d steps at %.1f s: one step this frame, to get back to one a frame\n", catchup, steps,
+              (double)G.race_time);
+      steps = 1, catchup = 0, since_drop = 0;
+    }
   }
   /* the first frames' dt holds the race start and its first draw, not driving time */
   if ((steps < 1 && !fast_display) || G.race_frames < 2) steps = 1;
@@ -6055,6 +6133,11 @@ void app_frame(float dt) {
     else if (G.car.race.play_state == 2 && (!fd_goal || G.car.race.remain < 10000.0f))
       car_goal_ahead(!fd_goal++ && getenv("MT3DX_FREEGOAL") ? (float)atof(getenv("MT3DX_FREEGOAL")) : 999.0f);
     if (G.menu.vs.free && ++fd_steps % 600 == 300) fprintf(stderr, "free drive: %d traffic cars, %.1f km to the goal\n", G.car.n_traffic, (double)G.car.race.remain / 1000.0);
+    static int km_log = -1, km_steps; /* (test: MT3DX_KMLOG=1 the km left and the car's place every second of a race) */
+    if (km_log < 0) km_log = getenv("MT3DX_KMLOG") != NULL;
+    if (km_log && ++km_steps % 60 == 0)
+      fprintf(stderr, "km: %.2f left, car %.0f %.0f %.0f, %.1f s\n", (double)G.car.race.remain / 1000.0, G.car.pos[0], G.car.pos[1], G.car.pos[2],
+              now_ms() / 1000.0);
     static int jct_was; /* (a versus' junctions: when each is up for deciding and which way it went) */
     if ((G.vs_race || G.menu.vs.free) && G.car.race.jct_state != jct_was) {
       jct_was = G.car.race.jct_state;
@@ -6353,6 +6436,9 @@ void app_frame(float dt) {
       const mat4 sky_proj = mat4_perspective(fovy, aspect, 100.0f, 600000.0f);
       stagefx_draw_sky(&sky_proj, &view, G.interp ? G.interp_alpha : 1.0f, &sky_rp);
     }
+    /* (a clear keeps to the depth mask: the birds' and shooting stars' sprites leave it off, and the sky's depth stayed, its far dome nearer by the
+     * map's own depth than the map's buildings past some 5 km, which were cut off and came and went as the birds did) */
+    glDepthMask(GL_TRUE);
     glClear(GL_DEPTH_BUFFER_BIT);
   }
   SEG_END(SEG_SKY);
@@ -6361,7 +6447,13 @@ void app_frame(float dt) {
   for (int pass = 0; pass < WPK_PASSES; ++pass) {
     render_blend_pass(pass == WPK_BLEND);
     wpk_draw(&G.track, &vp, &ident, c->cam_pos, pass, &G.rp);
+    if (G.track_city == CAR_HAKONE) { /* (Hakone's boards: their chevrons' chase, hk_arrow_uv) */
+      float u, v;
+      hk_arrow_uv(G.rp.time, &u, &v);
+      G.rp.uv_shift[0] = u, G.rp.uv_shift[1] = v;
+    }
     wpk_draw(&G.arrows[G.track_zone], &vp, &ident, c->cam_pos, pass, &G.rp);
+    G.rp.uv_shift[0] = G.rp.uv_shift[1] = 0;
     draw_race_cars(c, &vp, c->cam_pos, pass, movie, CAM_CHASE() || movie, G.phone ? PHONE_TRAFFIC_FAR : 0.0f, &G.rp);
     if (pass == WPK_CUTOUT) draw_shadows(&vp, &car_m);
     SEG_END(SEG_OPAQUE + pass);

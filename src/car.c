@@ -1094,6 +1094,26 @@ static void read_se(car_se *s) {
   s->backfire = M8(se + 0xb0) != 0, s->backfire_vol = MF(se + 0xb4), s->backfire_hz = (float)(int32_t)M32(se + 0xb8);
   s->gyap = M8(se + 0xbc) != 0, s->gyap_vol = MF(se + 0xc0), s->gyap_hz = (float)(int32_t)M32(se + 0xc4);
   s->rev = M8(se + 0x1d) != 0, s->rev_vol = MF(se + 0x84);
+  s->brake_vol = MF(se + 0x88), s->brake_hz = (float)(int32_t)M32(se + 0x8c);
+  static const uint32_t HIT[4] = { 0xc8, 0xd8, 0xe4, 0xf0 };
+  for (int k = 0; k < 4; ++k)
+    s->hit[k] = M8(se + HIT[k]) != 0, s->hit_vol[k] = MF(se + HIT[k] + 4), s->hit_hz[k] = (float)(int32_t)M32(se + HIT[k] + 8);
+  s->hit_kind = (int)M32(se + 0xd4);
+  /* the tyres' squeal and the wall's scrape as Mc_Req hands them on (SNDVolumeSlip +0x90 / SNDFrequencySlip +0x94, SNDVolumeWall +0x98 /
+   * SNDFrequencyWall +0x9c) */
+  s->slip_vol = MF(se + 0x90), s->slip_hz = (float)(int32_t)M32(se + 0x94);
+  s->wall_vol = MF(se + 0x98), s->wall_hz = (float)(int32_t)M32(se + 0x9c);
+  /* which turbine and brake loops the car has: CSeq::Init's call of yt::CSE::Mc_Load (0x898ed34, a stub here) with the race setting's
+   * (*0x9813968) +8 and +0xc, each at least 4 unless its +0x19 is set; nsAudio::clAudio::initializeLoop takes the turbine from its table
+   * 0x931dcc8 (0..3 turbin1, 4..6 turbin2, 7..10 turbin3) and the brake from 0x931dde0 (0..8 brake1, 9..10 brake2), 11 and over as 10 */
+  s->loop_b = s->loop_c = -1;
+  const uint32_t rs = M32(0x9813968u);
+  if (rs) {
+    int b = (int32_t)M32(rs + 8), c = (int32_t)M32(rs + 0xc);
+    if (!M8(rs + 0x19)) b = b > 3 ? b : 4, c = c > 3 ? c : 4;
+    s->loop_b = b < 0 ? 0 : b > 10 ? 10 : b;
+    s->loop_c = c < 0 ? 0 : c > 10 ? 10 : c;
+  }
 }
 
 static void read_body(car_state *c) {
@@ -1576,6 +1596,33 @@ static void read_traffic(car_state *c) {
   }
 }
 
+/* The traffic's engine sounds: what yt::COtherGen::CarReqSE (and CLxOtherGen's) hands yt::CSE::Ot_Req each frame, one yt::COtherSE a car on the road
+ * (COtherGen: its count at +0xb8, a car's flag at +0x4a6c + i, its COtherSE at +0x6b8 + i x 0x618; CLxOtherGen: +0xd58, +0xd50 + i, +0x1ec + i x 0x234).
+ * COtherSE: +0 where it is, +0xc its level, +0x10 its frequency, +0x18 its ECarType (COtherSE::Drive fills them: the port runs it). Ot_Req itself, a
+ * stub here, is snd_step's: the voices, their level by distance and their side */
+static void read_traffic_se(car_state *c) {
+  c->n_tse = 0;
+  /* (CLxOtherGen's pointer stands just before COtherGen's, in both builds: 0x9813890 / 0x9813894 in the Export) */
+  static const struct { uint32_t ptr_off, count, flag, se, stride; int key0; } GENS[2] = { { 0, 0xb8, 0x4a6c, 0x6b8, 0x618, 0 },
+                                                                                          { 4, 0xd58, 0xd50, 0x1ec, 0x234, 64 } };
+  for (int g = 0; g < 2; ++g) {
+    const uint32_t gen = M32(OTHER_GEN_PTR - GENS[g].ptr_off);
+    if (!gen) continue;
+    int n = (int)M32(gen + GENS[g].count);
+    if (n > CAR_TRAFFIC_SE) n = CAR_TRAFFIC_SE;
+    for (int i = 0; i < n && c->n_tse < 2 * CAR_TRAFFIC_SE; ++i) {
+      if (!M8(gen + GENS[g].flag + (uint32_t)i)) continue;
+      const uint32_t s = gen + GENS[g].se + (uint32_t)i * GENS[g].stride;
+      c->tse[c->n_tse].key = GENS[g].key0 + i;
+      for (int k = 0; k < 3; ++k) c->tse[c->n_tse].pos[k] = MF(s + 4u * (uint32_t)k);
+      c->tse[c->n_tse].vol = MF(s + 0xc);
+      c->tse[c->n_tse].hz = MF(s + 0x10);
+      c->tse[c->n_tse].type = (int)M32(s + 0x18);
+      c->n_tse++;
+    }
+  }
+}
+
 /* The oncoming lane's cars (nsCarDispManager::clOnComerCarManager::update, 0x89778d0): each id 0..5 CSeq::GetInfoOnComerDisp says is shown, its
  * model placed by the matrix it gives (SInfoOnComerDisp is that matrix, COnComerManager::GetInfoDisp's ConvMat). MT3DX_ONCOMER=0: none, for a comparison. */
 static void read_oncomer(car_state *c) {
@@ -1818,6 +1865,7 @@ static void first_frame(car_state *c) {
   read_camera(c);
   read_jct_blocks(c);
   read_traffic(c);
+  read_traffic_se(c);
   read_oncomer(c);
   read_rival(c);
 #ifdef WMMT_EGL
@@ -2022,6 +2070,7 @@ void car_update(car_state *c, const car_input *in) {
   read_camera(c);
   read_jct_blocks(c);
   read_traffic(c);
+  read_traffic_se(c);
   read_oncomer(c);
   read_rival(c);
   rival_impacts(c);

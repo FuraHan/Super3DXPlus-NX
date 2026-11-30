@@ -316,14 +316,14 @@ def pack_tokyo(ctx, tod):
         sky = "sk_sky1 sk_sky2".split()
     igb = lambda n: os.path.join(t, n + ".igb")
     # (the buildings' textures at the arcade's own size, up to 1024: 256 smeared the windows into stripes)
-    args = ["--textures", os.path.join(t, "textures.igb"), "--max-tex-build", "1024", "--place",
+    args = ["--textures", os.path.join(t, "textures.igb"), "--max-tex-build", "1024", "--blocks", "--place",
             os.path.join(a, "stage_common", "gurdrail_%s.igb" % tod), "tools/stage/barricades.txt"]
     args += [igb(n) for n in g] + ["--short"] + [igb(n) for n in s] + ["--long"] + [igb(n) for n in l]
     pack(ctx, out, *args)
     pack(ctx, "data/arrows%s.wpk" % suffix, "--textures", os.path.join(t, "textures.igb"), "--objects",
          os.path.join(a, "coursearrow", "tk_coursearrow_distribution.igb"))
-    pack(ctx, "data/sky%s.wpk" % suffix, "--textures", os.path.join(t, "textures.igb"), "--chunk", "1000000", "--max-tex", "1024", "--dither",
-         *[igb(n) for n in sky])
+    pack(ctx, "data/sky%s.wpk" % suffix, "--textures", os.path.join(t, "textures.igb"), "--chunk", "1000000", "--max-tex", "1024", "--rgba8",
+         *[igb(n) for n in sky])  # (8 bits a channel: 16 bits banded the gradients, their dither showed)
 
 
 def pack_traffic(ctx):
@@ -391,10 +391,8 @@ def prepare_sound(ctx):
     for f in os.listdir(os.path.join(src, "engine")):
         if f.endswith(".wav"):
             copy_wav(os.path.join(src, "engine", f), os.path.join(out, "engine", f))
-    race = ("slip wall crash1 crash4 valb1 valb2 valb3 gyap phone2 turbin1 turbin2 turbin3 air1 backfire1 backfire2 hanabi1 hanabi2 rx7_rev1").split()
-    system = ("cursor select cancel gamestart ti_count ti_count2 turning6 finish1 turning turning2 turning3 start321 start_go finish2 cutin2 "
-              "tuning_bar result2 result_pass approach2 approach3 turning3_cutin door_open door_close engine_start rybal_intro parts_equip tuning "
-              "levelup jack_up jack_down tuning1 tuning2 parts_comp rank win win_bigstar approach5 approach4 approach6 turning5 odo_count turning4 error").split()
+    import soundlist  # (the lists: tools/soundlist.py, a quick step of its own: build.py STEP_ONLY)
+    race, system = soundlist.RACE, soundlist.SYSTEM
     for f in race:
         copy_wav(os.path.join(src, "race_se", f + ".wav"), os.path.join(out, f + ".wav"))
     for f in system:

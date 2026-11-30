@@ -1328,6 +1328,79 @@ static const char MUSIC_RESULT[] = "sys_04";
  * its frame 150 (clRaceThread::race resumeStream) till the skip's or 9420's fade out (120) */
 static const char MUSIC_ENDING[] = "sys_05";
 
+/* MUSIC TEST (issue 68): every song of the three sound sources and the menus' own, played while the screen is up (menu_bgm); 0 the
+ * menus' music as ever. A song's title is its sound source's BGM select picture (set, line: BGM_TEXT + 30 x set + line, the arcade's own
+ * getMusicTitle text); name stands in for a data folder without it, and for the menus' tunes, which have none. The 10 out run's loops
+ * are left out: each is one of a run of short pieces played rival by rival */
+static const struct { const char *file; int set, line; const char *name, *source; } MUSIC_TEST[] = {
+  { NULL, -1, 0, "MENU MUSIC", "" },
+  { "wm3DX_P_race_01", 0, 1, "3DX+ RACE 1", "3DX+" },
+  { "wm3DX_P_race_02", 0, 2, "3DX+ RACE 2", "3DX+" },
+  { "wm3DX_P_race_03", 0, 3, "3DX+ RACE 3", "3DX+" },
+  { "wm3DX_P_race_04", 0, 4, "3DX+ RACE 4", "3DX+" },
+  { "wm3DX_race_01_mainD", 0, 5, "3DX RACE", "3DX" },
+  { "wm3_01", 0, 6, "MAXI 3 - 01", "MAXIMUM TUNE 3" },
+  { "wm3_02", 0, 7, "MAXI 3 - 02", "MAXIMUM TUNE 3" },
+  { "wm3_03", 0, 8, "MAXI 3 - 03", "MAXIMUM TUNE 3" },
+  { "wm3_04", 0, 9, "MAXI 3 - 04", "MAXIMUM TUNE 3" },
+  { "wm3_05", 0, 10, "MAXI 3 - 05", "MAXIMUM TUNE 3" },
+  { "wm3_06", 0, 11, "MAXI 3 - 06", "MAXIMUM TUNE 3" },
+  { "wm3_07", 0, 12, "MAXI 3 - 07", "MAXIMUM TUNE 3" },
+  { "wm3_08", 0, 13, "MAXI 3 - 08", "MAXIMUM TUNE 3" },
+  { "wm3_09", 0, 14, "MAXI 3 - 09", "MAXIMUM TUNE 3" },
+  { "wm3_10", 0, 15, "MAXI 3 - 10", "MAXIMUM TUNE 3" },
+  { "wm3_11", 0, 16, "MAXI 3 - 11", "MAXIMUM TUNE 3" },
+  { "wm3_12", 0, 17, "MAXI 3 - 12", "MAXIMUM TUNE 3" },
+  { "wm3_13", 0, 18, "MAXI 3 - 13", "MAXIMUM TUNE 3" },
+  { "wm3_14", 0, 19, "MAXI 3 - 14", "MAXIMUM TUNE 3" },
+  { "wm3_15", 0, 20, "MAXI 3 - 15", "MAXIMUM TUNE 3" },
+  { "wm2_01", 1, 1, "MAXI 1/2 - 01", "MAXIMUM TUNE & 2" },
+  { "wm2_02", 1, 2, "MAXI 1/2 - 02", "MAXIMUM TUNE & 2" },
+  { "wm2_03", 1, 3, "MAXI 1/2 - 03", "MAXIMUM TUNE & 2" },
+  { "wm2_04", 1, 4, "MAXI 1/2 - 04", "MAXIMUM TUNE & 2" },
+  { "wm2_05", 1, 5, "MAXI 1/2 - 05", "MAXIMUM TUNE & 2" },
+  { "wm2_06", 1, 6, "MAXI 1/2 - 06", "MAXIMUM TUNE & 2" },
+  { "wm2_07", 1, 7, "MAXI 1/2 - 07", "MAXIMUM TUNE & 2" },
+  { "wm2_08", 1, 8, "MAXI 1/2 - 08", "MAXIMUM TUNE & 2" },
+  { "wm2_09", 1, 9, "MAXI 1/2 - 09", "MAXIMUM TUNE & 2" },
+  { "wm2_10", 1, 10, "MAXI 1/2 - 10", "MAXIMUM TUNE & 2" },
+  { "wm2_11", 1, 11, "MAXI 1/2 - 11", "MAXIMUM TUNE & 2" },
+  { "wm2_12", 1, 12, "MAXI 1/2 - 12", "MAXIMUM TUNE & 2" },
+  { "wm2_13", 1, 13, "MAXI 1/2 - 13", "MAXIMUM TUNE & 2" },
+  { "wm2_14", 1, 14, "MAXI 1/2 - 14", "MAXIMUM TUNE & 2" },
+  { "wm2_15", 1, 15, "MAXI 1/2 - 15", "MAXIMUM TUNE & 2" },
+  { "wm2_16", 1, 16, "MAXI 1/2 - 16", "MAXIMUM TUNE & 2" },
+  { "wm2_17", 1, 17, "MAXI 1/2 - 17", "MAXIMUM TUNE & 2" },
+  { "wm2_18", 1, 18, "MAXI 1/2 - 18", "MAXIMUM TUNE & 2" },
+  { "wm2_19", 1, 19, "MAXI 1/2 - 19", "MAXIMUM TUNE & 2" },
+  { "wm2_20", 1, 20, "MAXI 1/2 - 20", "MAXIMUM TUNE & 2" },
+  { "wm2_21", 1, 21, "MAXI 1/2 - 21", "MAXIMUM TUNE & 2" },
+  { "wm2_22", 1, 22, "MAXI 1/2 - 22", "MAXIMUM TUNE & 2" },
+  { "wm2_23", 1, 23, "MAXI 1/2 - 23", "MAXIMUM TUNE & 2" },
+  { "wmr_01", 2, 1, "WANGAN R - 01", "WANGAN MIDNIGHT R" },
+  { "wmr_02", 2, 2, "WANGAN R - 02", "WANGAN MIDNIGHT R" },
+  { "wmr_03", 2, 3, "WANGAN R - 03", "WANGAN MIDNIGHT R" },
+  { "wmr_04", 2, 4, "WANGAN R - 04", "WANGAN MIDNIGHT R" },
+  { "wmr_05", 2, 5, "WANGAN R - 05", "WANGAN MIDNIGHT R" },
+  { "wmr_06", 2, 6, "WANGAN R - 06", "WANGAN MIDNIGHT R" },
+  { "wmr_07", 2, 7, "WANGAN R - 07", "WANGAN MIDNIGHT R" },
+  { "wmr_08", 2, 8, "WANGAN R - 08", "WANGAN MIDNIGHT R" },
+  { "wmr_09", 2, 9, "WANGAN R - 09", "WANGAN MIDNIGHT R" },
+  { "wmr_10", 2, 10, "WANGAN R - 10", "WANGAN MIDNIGHT R" },
+  { "wmr_11", 2, 11, "WANGAN R - 11", "WANGAN MIDNIGHT R" },
+  { "wmr_12", 2, 12, "WANGAN R - 12", "WANGAN MIDNIGHT R" },
+  { "wm3DX_P_sys_01_ent", -1, 0, "ENTRY THEME", "3DX+ MENUS" },
+  { "wm3DX_P_sys_02_sel", -1, 0, "SELECT THEME", "3DX+ MENUS" },
+  { "sys_04", -1, 0, "RESULT THEME", "MAXIMUM TUNE 3" },
+  { "sys_05", -1, 0, "STORY ENDING", "MAXIMUM TUNE 3" },
+};
+#define MUSIC_TESTS ((int)(sizeof MUSIC_TEST / sizeof MUSIC_TEST[0]))
+/* a MUSIC TEST song's title picture (-1: none, its name written instead) */
+static int music_title(int k) {
+  if (k <= 0 || k >= MUSIC_TESTS || MUSIC_TEST[k].set < 0) return -1;
+  return anm_sprite(BGM_TEXT + 30 * MUSIC_TEST[k].set + MUSIC_TEST[k].line);
+}
+
 float menu_bgm_level(const menu_state *m) {
   if (m->ending != 2 || m->ending_t < MENU_ENDING_SKIP) return 1.0f;
   float v = 1.0f - (float)(m->ending_t - MENU_ENDING_SKIP) / 120.0f;
@@ -1340,6 +1413,15 @@ const char *menu_bgm(const menu_state *m, int racing) {
   if (m->ending == 2) return racing && m->ending_t >= 150 && m->ending_t < MENU_ENDING_SKIP + 120 ? MUSIC_ENDING : NULL;
   if (racing && m->finish && m->finish_story != 3) return m->finish > m->finish_wait ? MUSIC_RESULT : NULL;
   if (racing || (m->screen == MENU_PRE && m->pre_quiet)) return m->song > 0 ? bgm_file(m, m->song) : NULL;
+  if (m->screen == MENU_VOLUME && m->music_test > 0 && m->music_test < MUSIC_TESTS) return MUSIC_TEST[m->music_test].file; /* (MUSIC TEST) */
+  /* the time zone and BGM select: the line highlighted is heard as it is chosen (as MUSIC TEST; the arcade kept the select music on): a song
+   * plays, NO BGM is quiet, RANDOM keeps the menus' music. Not the 10 out run's list (its lines are runs of short loops), not a versus player's
+   * who does not pick (the host's line) */
+  if (m->screen == MENU_BGM && !ten_pick(m) && (!m->vs.day || m->vs.me == m->vs.picker)) {
+    const int n = bgm_lines(m);
+    if (m->sel == n - 1) return NULL;
+    if (m->sel > 0 && m->sel < n - 1) return bgm_file(m, m->sel);
+  }
   /* the pre-race tune check keeps the music of the screen it came from: none after
    * the time attack's BGM choice (mseqTimeAttack stops it), else the select music on */
   if (m->screen == MENU_SETTING && m->tune_confirm)
@@ -2813,28 +2895,41 @@ static void draw_hudopt(const menu_state *m, int clock, int bars, float screen_w
 /* ---- the volume mixer (MENU_VOLUME, from the OPTION screen's VOLUME key): overall, the car's sounds (engine, turbo, tyres, wall, crashes),
  * the music and the effects (the menus'); each in tenths. Up and down the rows, left and right the level (a tap on the bar sets it), back
  * leaves. ---- */
-#define VOL_ROWS 6
-static const char *const VOL_NAME[VOL_ROWS] = { "OVERALL", "CAR SOUNDS", "MUSIC", "SOUND EFFECTS", "ENGINE", "TURBO" };
+#define VOL_ROWS 9 /* (the levels, then MUSIC TEST) */
+#define VOL_LEVELS 8
+#define VOL_TEST 8
+static const char *const VOL_NAME[VOL_ROWS] = { "OVERALL", "CAR SOUNDS", "MUSIC", "SOUND EFFECTS", "ENGINE", "TURBO", "TRAFFIC", "TIRES", "MUSIC TEST" };
 static const char *const VOL_NOTE[VOL_ROWS] = { "MASTER AUDIO LEVEL", "ENGINE, TURBO, TIRES, CRASHES, ETC",
                                                 "MUSIC PLAYED IN BOTH THE MENUS AND RACES", "INTERACTIVE SOUNDS PLAYED IN MENUS",
                                                 "ENGINE AND EXHAUST LEVEL (100% = ARCADE)",
-                                                "TURBO WHINE LEVEL (100% = ARCADE)" };
+                                                "TURBO WHINE LEVEL (100% = ARCADE)",
+                                                "THE TRAFFIC CARS' ENGINES (100% = ARCADE)",
+                                                "TIRE AND BRAKE SQUEAL (100% = ARCADE)",
+                                                "LEFT / RIGHT: PLAY ANY OF THE GAME'S SONGS HERE" };
 #define VOL_Y0 118.0f /* (640 x 480) */
-#define VOL_DY 44.0f
+#define VOL_DY 31.0f /* (nine rows: 34 fitted eight) */
 #define VOL_BAR_X 250.0f
 #define VOL_CELL 32.0f
 
 static void volume_enter(menu_state *m) {
   go(m, MENU_VOLUME);
   m->vol_row = 0;
+  m->music_test = 0;
 }
 
 static void volume_set(menu_state *m, int row, int v) {
+  if (row < 0 || row >= VOL_LEVELS) return; /* (MUSIC TEST has no level) */
   v = v < 0 ? 0 : v > 10 ? 10 : v;
   if (m->vol[row] == v) return;
   m->vol[row] = v;
   m->garage_changed = 1;
-  snd_menu(SND_CURSOR); /* (the effects row is heard at the level just set) */
+  /* each level heard as it is set (issue 68): the car's sounds a hit, the engine's, the turbine's and the traffic's a moment of their own, the
+   * effects' the cursor; the music plays on (MUSIC TEST picks a song) */
+  static const int PREVIEW[VOL_LEVELS] = { SND_PREVIEW_NONE, SND_PREVIEW_CAR, SND_PREVIEW_NONE, SND_PREVIEW_NONE, SND_PREVIEW_ENGINE,
+                                           SND_PREVIEW_TURBO, SND_PREVIEW_TRAFFIC, SND_PREVIEW_TIRES };
+  app_volume_now(); /* (the levels in the mixer before the sound, so it is heard at the new one) */
+  if (PREVIEW[row] != SND_PREVIEW_NONE) snd_preview(PREVIEW[row]);
+  else snd_menu(SND_CURSOR);
 }
 
 static void selmenu_enter(menu_state *m, int kind, int sel);
@@ -2860,6 +2955,11 @@ static void volume_step(menu_state *m, const menu_in *in) {
     if (r >= 0 && r < VOL_ROWS) snd_menu(SND_CURSOR), m->vol_row = r;
     return;
   }
+  if (in->dx && m->vol_row == VOL_TEST) {
+    m->music_test = (m->music_test + in->dx + MUSIC_TESTS) % MUSIC_TESTS;
+    snd_menu(SND_CURSOR);
+    return;
+  }
   if (in->dx) volume_set(m, m->vol_row, m->vol[m->vol_row] + in->dx);
 }
 
@@ -2874,23 +2974,44 @@ static void draw_volume(const menu_state *m, int clock, int bars, float screen_w
   for (int r = 0; r < VOL_ROWS; ++r) {
     float y = VOL_Y0 + VOL_DY * (float)r;
     int row_on = r == m->vol_row;
-    hud_ui_rect(0, (y - 20.0f) * k, 640.0f * k, 40.0f * k, 0, 0, 0, r & 1 ? 0.25f : 0.38f);
+    hud_ui_rect(0, (y - 16.0f) * k, 640.0f * k, 32.0f * k, 0, 0, 0, r & 1 ? 0.25f : 0.38f);
     if (row_on) {
-      hud_ui_rect(2.0f * k, (y - 20.0f) * k, 4.0f * k, 40.0f * k, 1.0f, 0.42f, 0.05f, 1.0f);
-      hud_ui_rect(2.0f * k, (y + 20.0f) * k, 636.0f * k, 2.0f, 1.0f, 0.42f, 0.05f, 0.85f);
+      hud_ui_rect(2.0f * k, (y - 16.0f) * k, 4.0f * k, 32.0f * k, 1.0f, 0.42f, 0.05f, 1.0f);
+      hud_ui_rect(2.0f * k, (y + 16.0f) * k, 636.0f * k, 2.0f, 1.0f, 0.42f, 0.05f, 0.85f);
     }
     hud_ui_text(VOL_NAME[r], 20.0f * k, (y - 8.0f) * k, 3.0f, 1, 1, 1, 1);
+    if (r == VOL_TEST) { /* the song: < its title > (the title's picture drawn after the text, below) */
+      const int pic = music_title(m->music_test);
+      const float w = pic >= 0 ? anm_sprite_width(pic) : 0.0f;
+      const float g = row_on ? 0.75f : 1.0f, b = row_on ? 0.4f : 1.0f;
+      hud_ui_text("<", VOL_BAR_X * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
+      if (pic < 0) hud_ui_text(MUSIC_TEST[m->music_test].name, (VOL_BAR_X + 24.0f) * k, (y - 8.0f) * k, 3.0f, 1, 1, 1, 1);
+      const float right = pic >= 0 ? VOL_BAR_X + 24.0f + w + 12.0f : VOL_BAR_X + 24.0f + 15.0f * (float)strlen(MUSIC_TEST[m->music_test].name) + 12.0f;
+      hud_ui_text(">", (right < 600.0f ? right : 600.0f) * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
+      continue;
+    }
     for (int c = 0; c < 10; ++c) {
       int lit = c < m->vol[r];
       float x = VOL_BAR_X + VOL_CELL * (float)c;
-      hud_ui_rect(x * k, (y - 12.0f) * k, (VOL_CELL - 4.0f) * k, 24.0f * k, lit ? 1.0f : 0.0f, lit ? 0.42f : 0.0f, lit ? 0.05f : 0.0f, lit ? 0.95f : 0.4f);
+      hud_ui_rect(x * k, (y - 10.0f) * k, (VOL_CELL - 4.0f) * k, 20.0f * k, lit ? 1.0f : 0.0f, lit ? 0.42f : 0.0f, lit ? 0.05f : 0.0f, lit ? 0.95f : 0.4f);
     }
     char s[8];
     snprintf(s, sizeof s, "%d%%", m->vol[r] * (r >= 4 ? 20 : 10));
     hud_ui_text(s, (VOL_BAR_X + VOL_CELL * 10.0f + 12.0f) * k, (y - 7.0f) * k, 2.6f, 1, 1, 1, 1);
   }
-  hud_ui_text(VOL_NOTE[m->vol_row], 20.0f * k, 380.0f * k, 1.7f, 0.85f, 0.85f, 0.85f, 1);
+  if (m->vol_row == VOL_TEST && m->music_test > 0) { /* (the song's sound source) */
+    char note[96];
+    snprintf(note, sizeof note, "FROM: %s    LEFT / RIGHT: ANOTHER SONG", MUSIC_TEST[m->music_test].source);
+    hud_ui_text(note, 20.0f * k, (VOL_Y0 + VOL_DY * VOL_ROWS - 4.0f) * k, 1.7f, 0.85f, 0.85f, 0.85f, 1);
+  } else {
+    hud_ui_text(VOL_NOTE[m->vol_row], 20.0f * k, (VOL_Y0 + VOL_DY * VOL_ROWS - 4.0f) * k, 1.7f, 0.85f, 0.85f, 0.85f, 1);
+  }
   hud_ui_end();
+  { /* MUSIC TEST's title, the BGM select's own picture of it (640 x 480, as the hud's rows: their 1.6 times is the screen's 1024) */
+    const int pic = music_title(m->music_test);
+    const float y = VOL_Y0 + VOL_DY * (float)VOL_TEST;
+    if (pic >= 0) anm_draw_sprite(pic, VOL_BAR_X + 24.0f, y - anm_sprite_height(pic) * 0.5f, 1.0f);
+  }
 }
 
 /* ---- the key bindings (MENU_BINDINGS, from the OPTION screen's KEY BINDINGS key): the menus' actions and the race's (bind.h), each with
@@ -6446,6 +6567,14 @@ static int st_index(int loop, int n) {
   return n == 9 ? 110 : 100 + n;
 }
 
+/* the story's rival select's 3D miniature (clThread_5_2_EnemySelect::run, clMiniatureCourse::init): the highlighted episode n's card of
+ * src/minicourse.h MINI_ST, the second round's tuner story (st_index's 100..) at 100 + n % 10; -1 off that screen */
+int menu_story_mini(const menu_state *m) {
+  if (m->screen != MENU_ST_RIVAL || m->sel < 0 || m->sel > 4) return -1;
+  const int n = 20 * st_division(m) + 5 * m->st_level + m->sel;
+  return st_index(st_loop(m), n) >= 100 ? 100 + n % 10 : n;
+}
+
 /* seqStEnemyLevelSelect: each level's state and its episodes' (0 locked, 1 open, 2 cleared),
  * and where the cursor starts, on the first episode not cleared. In the first loop's later
  * divisions one episode opens after the other; otherwise a level's first four are open and
@@ -7375,13 +7504,14 @@ static void draw_st_level(const menu_state *m, int clock, float fade, int bars) 
   draw_bottom(bars, fade);
 }
 
-static void draw_st_rival(const menu_state *m, int clock, float fade, int bars) {
+static void draw_st_rival(const menu_state *m, int clock, float fade, int bars, int (*mini3d)(void *, float)) {
   st_states s;
   st_states_of(m, &s);
   int f = st_frame(m), lv = m->st_level, loop = st_loop(m), rest = m->from < 0 && !m->deciding;
   int base = 20 * st_division(m) + 5 * lv;
   draw_back(ID.bg, clock % 600, fade);
   anm_draw(ID.line, 0, fade);
+  if (mini3d) mini3d((void *)m, fade); /* (the highlighted episode's route on its city's miniature, under the cards: issue 70) */
   anm_swap marks[5];
   for (int k = 0; k < 5; ++k) marks[k] = (anm_swap){ anm_sprite(T_EP_PICTURE + k), -1 };
   anm_draw_ex(ID.st_rival, f, fade, 0, 0, marks, 5);
@@ -7868,6 +7998,8 @@ void menu_init(menu_state *m) {
   for (int i = 0; i < 6; ++i) m->vol[i] = 10; /* (the volume mixer, full, but the overall level at half) */
   m->vol[0] = 5;
   m->vol[4] = m->vol[5] = 5; /* (engine and turbo balance: 5 = the arcade's, 100%) */
+  m->vol[6] = 3; /* (the traffic a little under the arcade's: its cars' engines, high and close, stood out) */
+  m->vol[7] = 5; /* (the tyres' and brakes' squeal: the arcade's) */
   m->ten_beep = 1;
   m->rum[0] = 8, m->rum[1] = 10, m->rum[2] = 10, m->rum[3] = 5, m->cam_shake = 10, m->smooth_on = 1, m->timer_on = 1, m->rev_tone_on = 1, m->trail_on = 1, m->key_alpha = 10;
   m->mip = 2;
@@ -11448,9 +11580,13 @@ static int menu_pointer(const menu_state *m, menu_in *in) {
     return 1;
   }
   if (m->screen == MENU_VOLUME) { /* a row, and a level on its bar */
-    int row = (int)floorf((y - (VOL_Y0 - 20.0f)) / VOL_DY);
+    int row = (int)floorf((y - (VOL_Y0 - VOL_DY * 0.5f)) / VOL_DY);
     if (row < 0 || row >= VOL_ROWS) return 1;
     in->select = row;
+    if (row == VOL_TEST) { /* (the song's row: a tap left of its name's middle the one before, right of it the next) */
+      if (x >= VOL_BAR_X - 24.0f) in->dx = x < VOL_BAR_X + 140.0f ? -1 : 1;
+      return 1;
+    }
     if (x >= VOL_BAR_X - 24.0f && x < VOL_BAR_X + VOL_CELL * 10.0f + 4.0f) {
       int v = x < VOL_BAR_X ? 0 : (int)floorf((x - VOL_BAR_X) / VOL_CELL) + 1;
       in->tab = v > 10 ? 10 : v;
@@ -11730,6 +11866,8 @@ static void step(menu_state *m) {
   /* the input as the migrated screens read it: the controls, and the pointer turned into the same (menu_pointer) */
   menu_in in = { .dx = key, .dy = down - up, .select = -1, .tab = -1, .ok = ok, .back = back, .view = view,
                  .any = tap || key };
+  if (m->act_interrupt && m->screen == MENU_CARD) in.aux = 1; /* (the interrupt switch, HEADLIGHT FLASH's: the card's time attack list stops or goes on, as the arcade's) */
+  m->act_interrupt = 0;
   if (m->screen == MENU_NAME) { /* the steering moves the cursor; the bottom keys (touch) take the neighbouring page */
     in.dx = right - left;
     if (key) in.tab = (m->name_page + key + 4) % 4, in.ok = 1;
@@ -12919,7 +13057,7 @@ void menu_draw(const menu_state *m, float screen_w, float screen_h, void (*draw3
     /* both fade in from the black the screen before faded to (card_t: frames on the screen) */
     if (m->card_t < FADE && !m->deciding) fade = (float)(m->card_t + 1) / FADE;
     if (m->screen == MENU_ST_LEVEL) draw_st_level(m, clock, fade, bars);
-    else draw_st_rival(m, clock, fade, bars);
+    else draw_st_rival(m, clock, fade, bars, mini3d);
     if (!m->deciding) hud_draw_menu_keys(screen_w, screen_h, m->key_held, 1, 1);
     if (m->flash) anm_fill(1, 1, 1, (float)m->flash / FLASH_LEN);
     return;

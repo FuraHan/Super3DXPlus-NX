@@ -531,7 +531,10 @@ void stagefx_draw_birds(const mat4 *proj, const mat4 *view, float t, render_para
     const int model = STAGEFX_BIRD[i].model;
     float at[3];
     for (int j = 0; j < 3; ++j) at[j] = b->prev_pos[j] + (b->pos[j] - b->prev_pos[j]) * t;
-    const float s = b->prev_scale + (b->drawn - b->prev_scale) * t;
+    /* bird_kamome.igb's gulls hang under a transform (kamome01) that scales them by 0.1, which tools/stage/pack_stagefx.py's quads leave out (it keeps a
+     * part's texture transforms only): drawn without it a flock was ten times the size, its birds the size of a truck (issue 75). The pigeons have none. */
+    static const float MODEL_SCALE[2] = { 1.0f, 0.1f };
+    const float s = (b->prev_scale + (b->drawn - b->prev_scale) * t) * MODEL_SCALE[model > 0 && model < 2 ? model : 0];
     float c[3];
     for (int j = 0; j < 3; ++j) c[j] = V[j] * at[0] + V[4 + j] * at[1] + V[8 + j] * at[2] + V[12 + j];
     for (int p = 0; p < STAGEFX_BIRD_PARTS; ++p) {

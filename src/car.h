@@ -19,6 +19,7 @@ typedef struct {
 /* the traffic (yt::COtherGen): its four models, in the order of data/othercar's path tables */
 enum { CAR_TRAFFIC_NZE121, CAR_TRAFFIC_KZH100G, CAR_TRAFFIC_TRUCK, CAR_TRAFFIC_RC2, CAR_TRAFFIC_MODELS };
 #define CAR_TRAFFIC 12 /* at most on the road at once */
+#define CAR_TRAFFIC_SE 32 /* the traffic generators' sound slots read at most (each generator's) */
 #define CAR_ONCOMER 6 /* the oncoming lane's cars at most (yt::COnComerManager's ids 0..5; CSeq::GetInfoOnComerDisp takes 0..5) */
 #define CAR_RIVALS 3   /* SConfigPlay's rivals in one race */
 typedef struct {
@@ -57,6 +58,13 @@ typedef struct {
   float turbin_vol, turbin_hz, air_vol, air_hz, valb_vol, backfire_vol, backfire_hz, gyap_vol, gyap_hz;
   int rev;       /* the rotary's rev tone is on (CInfoSEMc +0x1d: Mc_Req plays loop 5, race_se/rx7_rev1, while it is) */
   float rev_vol; /* its level (+0x84) */
+  float brake_vol, brake_hz; /* the brakes' squeal (+0x88, +0x8c: SNDVolumeBrake / SNDFrequencyBrake, the loop of race_se/brake1) */
+  float slip_vol, slip_hz, wall_vol, wall_hz; /* the tyres' squeal (+0x90, +0x94) and the wall's scrape (+0x98, +0x9c) */
+  int loop_b, loop_c; /* Mc_Load's turbine and brake choice (0..10, -1 not known): read_se */
+  /* the hits (Mc_Req's one-shots, nsAudio's table at 0x9320b88): +0xc8 crash2 or crash3 (crash6 when +0xd4 is 1), +0xd8 crash5, +0xe4 crash4,
+   * +0xf0 crash1; each its volume and rate after its flag (+0xcc +0xd0, +0xdc +0xe0, +0xe8 +0xec, +0xf4 +0xf8) */
+  int hit[4], hit_kind;
+  float hit_vol[4], hit_hz[4];
 } car_se;
 
 /* The time attack as the arcade's consoles show it: CSeq::Get2DInfoRace and Get2DInfoMap,
@@ -190,6 +198,14 @@ typedef struct {
   int jct_block[2];   /* junction blocks to show (ids for car_jct_block_name, 0 = none) */
   int n_traffic;      /* the traffic cars on the road this frame */
   car_traffic traffic[CAR_TRAFFIC];
+  /* the traffic's engine sounds (yt::COtherSE, what yt::CSE::Ot_Req hands the audio each frame): each car COtherGen (and in a versus CLxOtherGen)
+   * has on the road, by its slot (key: CLxOtherGen's from 64) */
+  struct {
+    int key, type;      /* (type: its ECarType; 45 has the other2 voices) */
+    float pos[3];       /* where it is (display units) */
+    float vol, hz;      /* its level (x 0.73 as Ot_Req) and its frequency offset (as the loops': 22050 + hz) */
+  } tse[2 * CAR_TRAFFIC_SE];
+  int n_tse;
   int n_oncomer;      /* the oncoming lane's cars this frame (yt::COnComerManager: the far side of a divided road) */
   car_traffic oncomer[CAR_ONCOMER];
   /* the rivals (car_set_rivals), each: on the road near enough to draw, and its model matrix

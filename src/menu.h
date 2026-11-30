@@ -87,7 +87,7 @@ typedef struct {
 
 /* The time attack ranking, the machine's (every save's runs): per course (the time attack slot, 0..14) the best runs, fastest first,
  * for the attract loop's ranking screen, the result's place and the console's RECORD TIME. */
-#define PORT_VERSION "1.1.1" /* the release's version, shown on the INFORMATION screen (and in CHANGELOG.md's heading) */
+#define PORT_VERSION "1.1.2" /* the release's version, shown on the INFORMATION screen (and in CHANGELOG.md's heading) */
 #define MENU_RANK_COURSES 15
 #define MENU_RANK_KEEP 30
 typedef struct {
@@ -228,7 +228,8 @@ typedef struct {
   int phys_on; /* the physics panel (hud.c draw_phys), the HUD options' fifth row; F4 flips it */
   int filter_on, filter_smooth, filter_counter, btn_steer; /* (the two in half steps, 0..20) */ /* the steering filter (car.h car_set_filter): off = direct, the AXES list's last row and the race's tuning panel (F5) set them */
   /* the volume mixer (MENU_VOLUME, OPTION > VOLUME): overall, the car's, the music's and the effects', each 0..10 (tenths); vol_row the row on */
-  int vol[6], vol_row; /* (rows 4, 5: the engine and the turbine against each other, 5 = as the arcade, 0..10 = 0..200%) */
+  int vol[8], vol_row; /* (rows 4..7: the engine, the turbine, the traffic and the tyres against the rest, 5 = as the arcade, 0..10 = 0..200%) */
+  int music_test;      /* VOLUME's MUSIC TEST: the song played on that screen (menu.c MUSIC_TEST, 0 the menus' own) */
   /* and on Android (hq_rows, set by the app with render_hq on), the GRAPHICS rows in two
    * columns with its own: the AI-upscaled ASTC maps, the bloom, the screen-space ambient
    * occlusion, the wet road, the paint's reflection and the anti-aliasing (4x 1, 2x 0, from
@@ -538,6 +539,7 @@ typedef struct {
    * focus: the row of the list screens (the save slots, the option rows, the card settings' row), name_x / name_y the cursor on the
    * name grid. */
   int act_ok, act_up, act_down, act_view, act_left, act_right;
+  int act_interrupt; /* the interrupt switch pressed in the menus (the race list's HEADLIGHT FLASH): the card's time attack page stops its list's scrolling */
   int focus, name_x, name_y, name_ctl;
   /* The key binding screen (MENU_BINDINGS, bind.h): the list shown (BIND_MENU / BIND_RACE), the cell (row; the last row resets the list)
    * and whether it waits for an input, and a note under the list. */
@@ -711,6 +713,8 @@ void menu_finish_warm(int goal);
 void menu_finish_story(menu_state *m, int won, int next, float gap, int fade, float total);
 /* the story select's race `race` (0 first): its own music (clEffStoryType::getBgm) as the song */
 void menu_story_song(menu_state *m, int race);
+/* the story's rival select's miniature: the highlighted episode's card of MINI_ST (src/minicourse.h), -1 off that screen */
+int menu_story_mini(const menu_state *m);
 /* after menu_finish_open, for a 10-in-a-row: its end (clTenResult) in place of the time
  * attack's, from the rivals beaten, the total time and the medal (CTenSeq::GetResult 1..3,
  * counted when all were beaten) */

@@ -28,7 +28,7 @@ static const char *VS =
   "}\n";
 #define FS_HEAD                                                                    \
   "precision mediump float;\n"                                                     \
-  "uniform sampler2D uTex; uniform lowp vec3 uFogColor; uniform lowp vec3 uGrade; uniform mediump float uLod;\n" \
+  "uniform sampler2D uTex; uniform lowp vec3 uFogColor; uniform lowp vec3 uGrade; uniform mediump float uLod; uniform lowp float uAlphaRef;\n" \
   "varying vec2 vUV; varying lowp vec4 vColor; varying lowp float vFog;\n"         \
   "#ifdef WET\n"                                                                   \
   "uniform sampler2D uFrame; uniform float uWet; uniform vec3 uHorizon;\n"         \
@@ -55,7 +55,11 @@ static const char *VS =
   "  gl_FragColor = vec4(mix(uFogColor, c.rgb * uGrade, vFog), c.a);\n"            \
   "}\n"
 static const char *FS = FS_HEAD FS_TAIL;
-static const char *FS_CUTOUT = FS_HEAD "  if (c.a < 0.5) discard;\n" FS_TAIL;
+/* (uAlphaRef: 0.5, or CORE_ALPHA for a blended batch's solid core, wpk_draw) */
+static const char *FS_CUTOUT = FS_HEAD "  if (c.a < uAlphaRef) discard;\n" FS_TAIL;
+/* a blended batch drawn after its solid core (wpk_draw): the texels under CORE_ALPHA only, so the core, in the depth already, is not laid
+ * again over what was blended in front of it since (a frosted wall over a hedge) */
+static const char *FS_FRINGE = FS_HEAD "  if (c.a >= uAlphaRef) discard;\n" FS_TAIL;
 
 /* The maps' gloss program (the stage IGBs' Cg, ARB text): base * colour plus the gloss map
  * times the cube at the eye's reflection about the normal, the sum fogged. */
@@ -423,9 +427,10 @@ static struct {
 /* the opaque and blended batches' program (no discard), the alpha-tested ones' */
 typedef struct {
   GLuint id;
-  GLint mvp, eye, fog, fog_color, tex, uv_off, grade, wet, horizon, lod; /* (wet, horizon: WET's; lod: the mip bias) */
+  GLint mvp, eye, fog, fog_color, tex, uv_off, grade, wet, horizon, lod, alpha_ref; /* (wet, horizon: WET's; lod: the mip bias; alpha_ref: the cutout's) */
 } scene_prog;
-static scene_prog progs[2], gloss_progs[2];
+static scene_prog progs[3], gloss_progs[2]; /* (progs: the opaque and blended, the cutout, a cored blended batch's fringe) */
+#define CORE_ALPHA 0.95f /* a blended batch's texels this opaque write depth (wpk_draw) */
 static GLuint white_tex;
 
 #ifdef WMMT_EGL
@@ -530,9 +535,11 @@ static int prog_init(scene_prog *p, const char *fs) {
   p->wet = glGetUniformLocation(p->id, "uWet");
   p->horizon = glGetUniformLocation(p->id, "uHorizon");
   p->lod = glGetUniformLocation(p->id, "uLod");
+  p->alpha_ref = glGetUniformLocation(p->id, "uAlphaRef");
   glUseProgram(p->id);
   glUniform1i(glGetUniformLocation(p->id, "uFrame"), FRAME_UNIT);
   if (p->wet >= 0) glUniform1f(p->wet, 0.0f);
+  if (p->alpha_ref >= 0) glUniform1f(p->alpha_ref, 0.5f);
   return 0;
 }
 
@@ -583,7 +590,9 @@ static int gloss_init(scene_prog *p, int cutout) {
 }
 
 int render_init(void) {
-  if (prog_init(&progs[0], FS) || prog_init(&progs[1], FS_CUTOUT)) return -1;
+  if (prog_init(&progs[0], FS) || prog_init(&progs[1], FS_CUTOUT) || prog_init(&progs[2], FS_FRINGE)) return -1;
+  glUseProgram(progs[2].id);
+  glUniform1f(progs[2].alpha_ref, CORE_ALPHA);
   if (gloss_init(&gloss_progs[0], 0) || gloss_init(&gloss_progs[1], 1)) return -1;
   for (int k = 0; k < 3; ++k) {
     char vs[2048], fs[4096];
@@ -1469,8 +1478,8 @@ void wpk_paint(wpk_scene *s, int k) {
 void render_begin(const render_params *p) {
   static const float none[3] = { 1.0f, 1.0f, 1.0f };
   const float *grade = p->grade[0] > 0.0f ? p->grade : none;
-  for (int i = 3; i >= 0; --i) { /* the programs' fog; the opaque one's left in use */
-    const scene_prog *pr = i < 2 ? &progs[i] : &gloss_progs[i - 2];
+  for (int i = 4; i >= 0; --i) { /* the programs' fog; the opaque one's left in use */
+    const scene_prog *pr = i < 2 ? &progs[i] : i < 4 ? &gloss_progs[i - 2] : &progs[2];
     glUseProgram(pr->id);
     glUniform3fv(pr->fog_color, 1, p->fog_color);
     glUniform3fv(pr->grade, 1, grade);
@@ -1892,13 +1901,14 @@ int render_hq(int samples, float bloom) {
   sharp_texel[1] = glGetUniformLocation(blur_progs[5], "uTexel");
   sharp_amount[1] = glGetUniformLocation(blur_progs[5], "uSharp");
   /* the maps' programs again, with WET for the roads */
-  for (int k = 0; k < 2; ++k) {
-    static char fs[2][4096];
-    snprintf(fs[k], sizeof fs[k], "#define WET 1\n%s", k ? FS_CUTOUT : FS);
+  for (int k = 0; k < 3; ++k) {
+    static char fs[3][4096];
+    snprintf(fs[k], sizeof fs[k], "#define WET 1\n%s", k == 2 ? FS_FRINGE : k ? FS_CUTOUT : FS);
     scene_prog np;
     if (prog_init(&np, fs[k]) == 0) {
       glDeleteProgram(progs[k].id);
       progs[k] = np;
+      if (k == 2) glUseProgram(np.id), glUniform1f(np.alpha_ref, CORE_ALPHA);
     }
   }
   /* car.cg again, with the frame's reflection */
@@ -2498,10 +2508,22 @@ void wpk_draw(const wpk_scene *s, const mat4 *view_proj, const mat4 *model, cons
   float uv_u = p->uv_shift[0], uv_v = p->uv_shift[1];
   const float *cur_mvp = mvp.m, *cur_eye = eye_local;
   uint32_t gloss_tex = 0, gloss_cube = 0;
+  static int core_on = -1; /* (test: MT3DX_NOCORE=1 the blended batches without their solid core pass) */
+  if (core_on < 0) core_on = getenv("MT3DX_NOCORE") == NULL;
+  int core_set = 0, fringe_set = 0;
   for (uint32_t c = 0; c < s->n_chunk; ++c) {
     const wpk_chunk *ch = &s->chunks[c];
     float range;
-    int wheel = ch->group >= WPK_WHEEL && ch->group < WPK_WHEEL + 4 ? (int)(ch->group - WPK_WHEEL) : -1;
+    /* a named object of a pack drawn with its objects' list (pack.py --objects: WPK_GROUPS + k): first, as its number can reach the cars' groups
+     * (WPK_WHEEL 0x100 and on) once a pack has 253 objects or more (the course selects' miniatures with the story's cards): taken for wheels and lamps,
+     * they were drawn on every map whatever its card */
+    int wheel = -1;
+    if (p->object_visible && ch->group >= WPK_GROUPS && (int)(ch->group - WPK_GROUPS) < p->n_objects) {
+      if (!p->object_visible[ch->group - WPK_GROUPS]) continue;
+      range = p->range[WPK_SHORT];
+      goto ranged;
+    }
+    wheel = ch->group >= WPK_WHEEL && ch->group < WPK_WHEEL + 4 ? (int)(ch->group - WPK_WHEEL) : -1;
     if (ch->group >= WPK_CTIRE && ch->group < WPK_CTIRE + 4) {
       if (!p->wheel_custom) continue;
       wheel = (int)(ch->group - WPK_CTIRE);
@@ -2552,8 +2574,11 @@ void wpk_draw(const wpk_scene *s, const mat4 *view_proj, const mat4 *model, cons
       if (!p->object_visible || obj >= p->n_objects || !p->object_visible[obj]) continue;
       range = p->range[WPK_SHORT];
     }
-    if (box_distance(ch->lo, ch->hi, eye_local) > range) continue;
-    if (box_outside(&mvp, ch->lo, ch->hi)) continue;
+  ranged:;
+    static int nocull = -1; /* (test: MT3DX_NOCULL=1 every chunk drawn, whatever its distance and the view) */
+    if (nocull < 0) nocull = getenv("MT3DX_NOCULL") != NULL;
+    if (!nocull && box_distance(ch->lo, ch->hi, eye_local) > range) continue;
+    if (!nocull && box_outside(&mvp, ch->lo, ch->hi)) continue;
     if ((wheel >= 0 && (p->wheels || p->wheel_drop != 0.0f || p->body_y != 0.0f)) || turned) {
       /* clCarDisp::update: the tyre node at (TireLocation x, the posture's y, z) turned by the
        * posture, its spin node about x by the turn; the corner's centre stands for the hub */
@@ -2605,7 +2630,13 @@ void wpk_draw(const wpk_scene *s, const mat4 *view_proj, const mat4 *model, cons
       wpk_batch *b = &s->batches[i];
       int blend = b->flags & WPK_BLEND_MASK;
       int kind = blend ? WPK_BLEND : b->cutout && !s->solid ? WPK_CUTOUT : WPK_OPAQUE;
-      if (kind != pass) continue;
+      /* a blended (not added) map batch with a texture's alpha: its solid core (CORE_ALPHA and over) drawn as a cutout too, writing depth, before
+       * the blend pass draws it whole. The blended batches are merged by texture and drawn unsorted, so without it the order decided which of
+       * two overlapping ones showed: bushes over the fences in front of them, power towers through the tree walls, a frosted sound wall
+       * tinting one tree and not the next (the arcade's IGBs keep depth writes on for them: igBlendStateAttr alone) */
+      const int cored = blend == 1 && !s->lit && !s->solid && b->cutout && core_on;
+      const int core = pass == WPK_CUTOUT && cored, fringe = pass == WPK_BLEND && cored;
+      if (kind != pass && !core) continue;
       if (s->lit) {
         const lit_prog *lp = lit_use(&ld, 2 * b->prog + (kind == WPK_CUTOUT), p);
         glass_lp = lp;
@@ -2631,10 +2662,15 @@ void wpk_draw(const wpk_scene *s, const mat4 *view_proj, const mat4 *model, cons
         }
       }
       if (!s->lit) {
-        const scene_prog *want = b->gloss != 0xFFFF && !p->no_gloss ? gp : pr;
+        const scene_prog *want = fringe ? &progs[2] : b->gloss != 0xFFFF && !p->no_gloss && !core ? gp : pr;
         if (want != cur) {
           glUseProgram(want->id);
           cur = want;
+          if (want == &progs[2] && !fringe_set) {
+            glUniformMatrix4fv(want->mvp, 1, GL_FALSE, cur_mvp);
+            glUniform3fv(want->eye, 1, cur_eye);
+            fringe_set = 1;
+          }
           if (want == gp && !gloss_set) {
             glUniformMatrix4fv(gp->mvp, 1, GL_FALSE, cur_mvp);
             glUniform3fv(gp->eye, 1, cur_eye);
@@ -2681,6 +2717,7 @@ void wpk_draw(const wpk_scene *s, const mat4 *view_proj, const mat4 *model, cons
       }
       glBindTexture(GL_TEXTURE_2D, b->tex == 0xFFFF ? white_tex : s->textures[b->tex]);
       bind_batch(s, b, &bound);
+      if (core != core_set) glUniform1f(pr->alpha_ref, (core_set = core) ? CORE_ALPHA : 0.5f);
       /* a car's glass (blended, no depth write, one batch for all its windows): the far windows' faces first, then the near's, so one seen
        * through another layers right (the faces turned away from the eye, then those turned to it) */
       int glass2 = s->lit && b->prog == WPK_LIT_CAR_BLEND && glass_lp && glass_lp->side >= 0;
@@ -2700,6 +2737,7 @@ void wpk_draw(const wpk_scene *s, const mat4 *view_proj, const mat4 *model, cons
   /* back to no vertex array object: the other drawing binds its own buffers and arrays */
   if (bound) glBindVertexArrayOES(0);
   if (cur != pr) glUseProgram(pr->id);
+  if (core_set) glUniform1f(pr->alpha_ref, 0.5f);
   if (wet_set != 0.0f) glUniform1f(pr->wet, 0.0f);
   if (gloss_cube) {
     glActiveTexture(GL_TEXTURE2);

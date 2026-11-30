@@ -665,7 +665,17 @@ def tools_hash(skip=(), only=None):
 # Conversion steps cheap enough to redo alone (tools/pipeline.py convert --only <step>, seconds): the tools files only that step reads, and the data
 # files it writes. When nothing but these files changed since a build, the setup redoes those steps and copies their files into the build, instead of the
 # hour-long conversion. (A file another step reads too belongs to the core: changing it still converts everything.)
-STEP_ONLY = {"extras": (("tools/extrapack.py",), ("menu_extra.bin",))}
+STEP_ONLY = {"extras": (("tools/extrapack.py",), ("menu_extra.bin",)),
+             "sound": (("tools/soundlist.py",), ("sound",)),  # (a folder: copied whole, the music in it kept)
+             "minicourse": (("tools/stage/pack_mini.py",), ("minicourse.wpk", "minicourse.names"))}
+# the maps (seconds each): no files of their own (pack.py and pack_city.py are every pack's), so only an UPGRADES entry names them
+STEP_ONLY.update({"tokyo-day": ((), ("tokyo.wpk", "sky.wpk")), "tokyo-night": ((), ("tokyo_night.wpk", "sky_night.wpk"))})
+# (a map's step packs its sky too: sky[_<city>][_night].wpk, every one at 8 bits a channel since 1.1.2)
+STEP_ONLY.update({"%s-%s" % (c, t): ((), tuple(f % (c, "" if t == "daytime" else "_night") for f in ("%s%s.wpk", "sky_%s%s.wpk")))
+                  for c in ("oosaka", "hakone", "nagoya", "fukuoka") for t in ("daytime", "night")})
+MAP_STEPS = tuple(s for s in STEP_ONLY if s.startswith(("tokyo-", "oosaka-", "hakone-", "nagoya-", "fukuoka-")))
+# steps whose files the sources' generation makes (pipeline.py gen, which every update runs first): only copied, no conversion step run
+GEN_STEPS = ("minicourse",)
 _STEP_FILES = tuple(f for files, _ in STEP_ONLY.values() for f in files)
 
 
@@ -681,8 +691,15 @@ def step_hash(name):
 # Builds made before build-info.json had "core" and "steps": their "tools" fingerprint, the core fingerprint the tools had then, and the steps that bring
 # that build's data up to date. An entry counts only while the core is still that one (anything else changed since: the full conversion, as before).
 UPGRADES = {
-    # 1.1.0 (1ba50ff): since then only extrapack.py's new top bar title (GAMEPLAY)
-    "130b88ea6bd87ed21dd9497ec3a697da35efbdfab66c80c38e3e9935f6979136": ("d8a66d223346021521e4b592a2bb2e26395bb087b46ba7e765234fbc4734f511", ("extras",)),
+    # 1.1.0 (1ba50ff): since then extrapack.py's new top bar title (GAMEPLAY), and the sound step's own list (tools/soundlist.py: the hits and the brakes,
+    # issue 70; pipeline.py's prepare_sound reads it, nothing else in the pipeline changed), pack_mini.py's story cards (the story select's map) and the
+    # maps' buildings by the arcade's blocks (pack.py --blocks, given only by the map steps: every other pack is as it was)
+    "130b88ea6bd87ed21dd9497ec3a697da35efbdfab66c80c38e3e9935f6979136": ("c73306f1585eea6b1cb131fd7eebdf4464a564912d94511eb11ee4e4817514a7",
+                                                                         ("extras", "sound", "minicourse") + MAP_STEPS),
+    # 1.1.1 (234418a): the sound step's list, the story's miniatures and the maps' blocks since; in both, every sky at 8 bits a channel
+    # (pack.py --rgba8, given only by the skies: the map steps, which copy the sky packs too)
+    "b96d2955f3aaf0c4c93bab30461d8285c174732884bd1077f0d94202d7e30124": ("c73306f1585eea6b1cb131fd7eebdf4464a564912d94511eb11ee4e4817514a7",
+                                                                         ("sound", "minicourse") + MAP_STEPS),
 }
 
 
@@ -784,7 +801,8 @@ def refresh(game, target, opt, jobs, steps=()):
     for s in steps:
         if s not in STEP_ONLY:
             die("not a quick step: %s" % s)
-        pipeline("convert", game, "--only", s)
+        if s not in GEN_STEPS:  # (the generation above made those)
+            pipeline("convert", game, "--only", s)
     build_exe(target, None, opt, jobs)
 
 
@@ -939,7 +957,11 @@ def wizard(folder, opt, jobs, full=False):
                 shutil.copy2(os.path.join(built, f), os.path.join(dest, f))
             for s in redo:  # (the data files the quick steps made again, into the build's data folder)
                 for f in STEP_ONLY[s][1]:
-                    shutil.copy2(os.path.join(ROOT, "data", f), os.path.join(dest, "data", f))
+                    src = os.path.join(ROOT, "data", f)
+                    if os.path.isdir(src):
+                        shutil.copytree(src, os.path.join(dest, "data", f), dirs_exist_ok=True)
+                    else:
+                        shutil.copy2(src, os.path.join(dest, "data", f))
         except PermissionError:
             say("\nThe game could not be updated because a file is in use: close the game (and any window showing that folder) and run setup again.")
             return 1

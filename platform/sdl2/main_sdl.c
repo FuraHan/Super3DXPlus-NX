@@ -68,6 +68,28 @@ static struct {
   volatile int game_done;
 } P;
 
+/* Vulkan's crash check (issue 80). Some NVIDIA drivers (621.01, 621.24, on PCs with two GPUs) crash inside nvoglv64.dll while ANGLE over Vulkan makes
+ * the window or rebuilds it for fullscreen: the game is gone before it can fall back. Each of those moments on Vulkan first writes save/vulkan-check.txt
+ * (what it was doing), and 3 s of frames after it remove it. Found at the next start, the last one died there: this start is ANGLE over Direct3D 11,
+ * as 1.0.0 was, and the GRAPHICS API is set to D3D11 (DEBUG OPTIONS: VULKAN tries it again). */
+static int vk_on;                   /* this start is on ANGLE over Vulkan (angle_backend) */
+static int vk_fell_back;            /* the last start on Vulkan died: this one is on Direct3D 11, the option is set so after app_init */
+static volatile int vk_guard_frames; /* frames left until vulkan-check.txt goes */
+static char vk_guard_path[1100];
+static void vk_guard(const char *what) {
+  if (!vk_on || !vk_guard_path[0]) return;
+  FILE *f = fopen(vk_guard_path, "w");
+  if (f) fprintf(f, "%s\n", what), fclose(f);
+  vk_guard_frames = 180;
+}
+static void vk_guard_clear(void) {
+  if (vk_guard_path[0]) remove(vk_guard_path);
+  vk_guard_frames = 0;
+}
+static void vk_guard_frame(void) {
+  if (vk_guard_frames > 0 && --vk_guard_frames == 0) vk_guard_clear();
+}
+
 static void pad_rumble_frame(void);
 
 #if defined(WMMT_WIN) || defined(WMMT_MACOS)
@@ -664,6 +686,9 @@ static int game(void *arg) {
     return 0;
   }
   if (P.fs_cli) app_set_fullscreen(1); /* (the command line over the saved mode) */
+#if defined(_WIN32) && !defined(WMMT_NO_AUTO_ANGLE)
+  if (vk_fell_back) app_pc_api_set(MENU_PC_API_D3D11); /* (Vulkan crashed the last start: D3D11 kept, and shown in DEBUG OPTIONS) */
+#endif
   if (!CRT.on) app_aspect_row(1); /* (the display options' ASPECT RATIO: every desktop player, the Pi's fullscreen too; a CRT run is its own 4:3) */
 #ifdef WMMT_MACOS
   app_loader_row(1); /* (BACKGROUND LOADING: the Mac is arm64 too, outside the block below) */
@@ -821,6 +846,7 @@ static int game(void *arg) {
     const double step = pace == MENU_PC_PACE_VRR_CAP ? (smooth || (fast_menus && !slow) ? 1.0 / cap_hz : 1.0 / 60.0) : smooth || (fast_menus && !slow) ? 1.0 / refresh_hz : 1.0 / 60.0;
     double p0 = now_s();
     SDL_GL_SwapWindow(P.win);
+    vk_guard_frame();
     {
       static int finish = -1;
       if (finish < 0) finish = getenv("MT3DX_FINISH") ? atoi(getenv("MT3DX_FINISH")) : 0;
@@ -1238,11 +1264,24 @@ static void angle_backend(int api) {
     fprintf(stderr, "GRAPHICS API: ANGLE on %s (ANGLE_DEFAULT_PLATFORM)\n", env);
     return;
   }
-  if (api == MENU_PC_API_D3D11) {
+  snprintf(vk_guard_path, sizeof vk_guard_path, "%s/vulkan-check.txt", P.save_dir);
+  FILE *crashed = api == MENU_PC_API_D3D11 ? NULL : fopen(vk_guard_path, "r");
+  if (crashed) { /* (the last start on Vulkan died during what the file says: issue 80) */
+    char what[160] = "its start";
+    if (fgets(what, sizeof what, crashed)) what[strcspn(what, "\r\n")] = 0;
+    fclose(crashed);
+    remove(vk_guard_path);
+    angle_platform_set("d3d11");
+    vk_fell_back = 1;
+    fprintf(stderr, "GRAPHICS API: the last start on Vulkan closed during %s (the graphics driver stopped the game): ANGLE over Direct3D 11 from now on "
+                    "(DEBUG OPTIONS > GRAPHICS API: VULKAN tries it again; a newer graphics driver may fix it)\n", what);
+  } else if (api == MENU_PC_API_D3D11) {
     angle_platform_set("d3d11");
     fprintf(stderr, "GRAPHICS API: D3D11 (ANGLE over Direct3D 11)\n");
   } else if (vulkan_probe(why, sizeof why)) {
     angle_platform_set("vulkan");
+    vk_on = 1;
+    vk_guard("its start (the window and the first frames)");
     fprintf(stderr, "GRAPHICS API: VULKAN (ANGLE over Vulkan, %s)\n", why);
   } else {
     angle_platform_set("d3d11");
@@ -1445,6 +1484,7 @@ int main(int argc, char **argv) {
     if (!P.win && !strcmp(angle_platform, "vulkan")) { /* (Vulkan was there but ANGLE could not start on it: Direct3D 11, as before) */
       fprintf(stderr, "GRAPHICS API: ANGLE over Vulkan did not start (%s): ANGLE over Direct3D 11\n", SDL_GetError());
       angle_platform_set("d3d11");
+      vk_on = 0, vk_guard_clear(); /* (a failure it came back from, not a crash) */
       P.win = SDL_CreateWindow("Super3DX+", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
     }
 #endif
@@ -1612,6 +1652,7 @@ int main(int argc, char **argv) {
     if (P.fs_want != P.fs_now) { /* the window mode the game options (or F11) chose */
       P.fs_now = P.fs_want;
       fprintf(stderr, "window mode: %s\n", P.fs_now ? "fullscreen" : "windowed");
+      vk_guard(P.fs_now ? "the switch to fullscreen" : "the switch to a window");
       SDL_SetWindowFullscreen(P.win, P.fs_now ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     }
     {
@@ -1689,6 +1730,7 @@ int main(int argc, char **argv) {
     _exit(1);
   }
   SDL_WaitThread(P.game, NULL);
+  if (vk_guard_frames > 0) vk_guard_clear(); /* (quit within the check's 3 s: no crash) */
   if (P.audio) SDL_CloseAudioDevice(P.audio);
   SDL_Quit();
   if (P.log_file[0]) { /* (the log closed and scrubbed of public addresses, room codes and user names: it is attached to bug reports) */

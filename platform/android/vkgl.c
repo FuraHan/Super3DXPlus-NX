@@ -103,6 +103,7 @@ static struct {
   pthread_mutex_t lock;  /* the objects' tables, the memory, the dead */
   pthread_mutex_t qlock; /* the queue */
   pthread_mutex_t plock; /* the pipelines' table */
+  pthread_mutex_t fblock; /* the framebuffers' cache (fb_get on the submit thread, fb_cache_forget as images are freed) */
   VkPipelineCache pcache;
   char pcache_path[512];
   /* formats picked for GL's */
@@ -1878,9 +1879,14 @@ static fbent *fbs;
 static size_t n_fbs, cap_fbs;
 
 static VkFramebuffer fb_get(int compat, const VkImageView *v, int n, int w, int h) {
+  pthread_mutex_lock(&D.fblock);
   for (size_t i = 0; i < n_fbs; ++i) {
     fbent *e = &fbs[i];
-    if (e->compat == compat && e->w == w && e->h == h && !memcmp(e->v, v, (size_t)n * sizeof *v)) return e->fb;
+    if (e->compat == compat && e->w == w && e->h == h && !memcmp(e->v, v, (size_t)n * sizeof *v)) {
+      VkFramebuffer fb = e->fb;
+      pthread_mutex_unlock(&D.fblock);
+      return fb;
+    }
   }
   VkFramebufferCreateInfo ci = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
   ci.renderPass = compats[compat].rp;
@@ -1895,11 +1901,14 @@ static VkFramebuffer fb_get(int compat, const VkImageView *v, int n, int w, int 
   e->compat = compat, e->w = w, e->h = h;
   memcpy(e->v, v, (size_t)n * sizeof *v);
   VKCHECK(vkCreateFramebuffer(D.dev, &ci, NULL, &e->fb));
-  return e->fb;
+  VkFramebuffer fb = e->fb;
+  pthread_mutex_unlock(&D.fblock);
+  return fb;
 }
 
 /* (when the view is destroyed: the GPU is done with its framebuffers) */
 static void fb_cache_forget(VkImageView view) {
+  pthread_mutex_lock(&D.fblock);
   for (size_t i = 0; i < n_fbs;) {
     fbent *e = &fbs[i];
     if (e->v[0] == view || e->v[1] == view || e->v[2] == view) {
@@ -1909,6 +1918,7 @@ static void fb_cache_forget(VkImageView view) {
       i++;
     }
   }
+  pthread_mutex_unlock(&D.fblock);
 }
 
 /* ---- pipelines, by the state a draw has ---- */
@@ -2260,6 +2270,21 @@ static VkBuffer *vbb;
 static VkDeviceSize *vbo;
 static uint32_t *vbs; /* (the binding) */
 static size_t n_vb, cap_vb, cap_vbo, cap_vbs;
+
+/* a frame's record as replay reads it: the game thread's (above) for a frame flushed where it is, or the one handed to the submit thread
+ * (vkgl_present), the game thread meanwhile recording the next into the other arrays */
+typedef struct {
+  vop *ops;
+  size_t n_ops, cap_ops;
+  vitem *items;
+  size_t n_items, cap_items;
+  VkBuffer *vbb;
+  VkDeviceSize *vbo;
+  uint32_t *vbs;
+  size_t n_vb, cap_vb;
+  uint64_t serial; /* its frame's */
+} rec_t;
+static rec_t *RP; /* the record being replayed */
 
 static vimg SCREEN; /* the screen's color in a pass's record */
 static struct {
@@ -2640,6 +2665,15 @@ void vkgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx
  * stored only as what comes after needs ---- */
 
 static int S_waited, S_out_of_date;
+static vframe *RP_F; /* the frame slot being replayed (its acquire semaphore) */
+
+/* an image's last frame, raised only: the submit thread marks frame N while the game thread may already mark N + 1 */
+static void serial_mark(uint64_t *s, uint64_t v) {
+  uint64_t o = __atomic_load_n(s, __ATOMIC_RELAXED);
+  while (o < v && !__atomic_compare_exchange_n(s, &o, v, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+  }
+}
+
 
 static vimg *real(vimg *im) { return im == &SCREEN ? (S.acquired ? S.img[S.cur] : NULL) : im; }
 
@@ -2651,7 +2685,7 @@ static int acquire(void) {
     S.acquired = 1;
     return 1;
   }
-  VkResult r = vkAcquireNextImageKHR(D.dev, S.chain, UINT64_MAX, F->acquire, VK_NULL_HANDLE, &S.cur);
+  VkResult r = vkAcquireNextImageKHR(D.dev, S.chain, UINT64_MAX, RP_F->acquire, VK_NULL_HANDLE, &S.cur);
   if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
     S_out_of_date = 1;
     return 0;
@@ -2672,11 +2706,11 @@ static int op_uses(const vop *o, const vimg *im) {
 
 /* whether pass i's im (aspect bits: GL's) must be stored */
 static int must_store(size_t i, vimg *im, int bits, int final) {
-  const vop *o = &ops[i];
+  const vop *o = &RP->ops[i];
   if (o->discard & bits) return 0;
   if (im == &SCREEN || im->sampled || im->swapchain || (S.headless && im == S.img[0])) return 1;
-  for (size_t j = i + 1; j < n_ops; ++j) {
-    const vop *n = &ops[j];
+  for (size_t j = i + 1; j < RP->n_ops; ++j) {
+    const vop *n = &RP->ops[j];
     if (!op_uses(n, im)) continue;
     if (n->kind == OP_BLIT) return 1;
     if (n->n == 0 && !n->clear) continue; /* (a pass with nothing in it is not replayed) */
@@ -2690,7 +2724,7 @@ static int must_store(size_t i, vimg *im, int bits, int final) {
 }
 
 static void replay_pass(VkCommandBuffer cmd, size_t i, int final) {
-  vop *o = &ops[i];
+  vop *o = &RP->ops[i];
   if (o->n == 0 && !o->clear) return;
   if ((o->screen || o->color == &SCREEN) && !acquire()) return;
   vimg *col = real(o->color), *res = real(o->resolve), *dep = o->depth;
@@ -2751,7 +2785,7 @@ static void replay_pass(VkCommandBuffer cmd, size_t i, int final) {
   VkDeviceSize lvo[MAX_ATTR];
   memset(lvb, 0, sizeof lvb);
   for (size_t k = o->first; k < o->first + o->n; ++k) {
-    vitem *it = &items[k];
+    vitem *it = &RP->items[k];
     int sc[4];
     sc[0] = it->sc[0] > 0 ? it->sc[0] : 0;
     sc[1] = it->sc[1] > 0 ? it->sc[1] : 0;
@@ -2793,10 +2827,10 @@ static void replay_pass(VkCommandBuffer cmd, size_t i, int final) {
       ls = it->set, ldyn = it->dyn;
     }
     for (uint32_t j = 0; j < it->nvb; ++j) {
-      uint32_t b = vbs[it->vb + j];
-      if (lvb[b] == vbb[it->vb + j] && lvo[b] == vbo[it->vb + j]) continue;
-      vkCmdBindVertexBuffers(cmd, b, 1, &vbb[it->vb + j], &vbo[it->vb + j]);
-      lvb[b] = vbb[it->vb + j], lvo[b] = vbo[it->vb + j];
+      uint32_t b = RP->vbs[it->vb + j];
+      if (lvb[b] == RP->vbb[it->vb + j] && lvo[b] == RP->vbo[it->vb + j]) continue;
+      vkCmdBindVertexBuffers(cmd, b, 1, &RP->vbb[it->vb + j], &RP->vbo[it->vb + j]);
+      lvb[b] = RP->vbb[it->vb + j], lvo[b] = RP->vbo[it->vb + j];
     }
     if (it->indexed) {
       if (it->ib != lib || it->ibo != libo) {
@@ -2809,9 +2843,9 @@ static void replay_pass(VkCommandBuffer cmd, size_t i, int final) {
     }
   }
   vkCmdEndRenderPass(cmd);
-  if (col) col->in_rest = 1, col->defined = cstore, col->serial = D.serial;
-  if (dep) dep->in_rest = 1, dep->defined = dstore || sstore, dep->serial = D.serial;
-  if (res) res->in_rest = 1, res->defined = 1, res->serial = D.serial;
+  if (col) col->in_rest = 1, col->defined = cstore, serial_mark(&col->serial, RP->serial);
+  if (dep) dep->in_rest = 1, dep->defined = dstore || sstore, serial_mark(&dep->serial, RP->serial);
+  if (res) res->in_rest = 1, res->defined = 1, serial_mark(&res->serial, RP->serial);
   (void)cp;
 }
 
@@ -2838,13 +2872,13 @@ static void replay_blit(VkCommandBuffer cmd, vop *o) {
   barrier(cmd, d, 0, 1, 0, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, d->rest);
   s->in_rest = d->in_rest = 1;
   d->defined = 1;
-  s->serial = d->serial = D.serial;
+  serial_mark(&s->serial, RP->serial), serial_mark(&d->serial, RP->serial);
 }
 
 static void replay(VkCommandBuffer cmd, int final) {
   size_t best = 0;
-  for (size_t i = 0; i < n_ops; ++i) {
-    vop *o = &ops[i];
+  for (size_t i = 0; i < RP->n_ops; ++i) {
+    vop *o = &RP->ops[i];
     if (o->kind == OP_BLIT) {
       replay_blit(cmd, o);
       continue;
@@ -2879,27 +2913,118 @@ static void frame_begin(void) {
   F->dpool_i = 0;
 }
 
-/* the frame so far to the GPU (and, at its end, the screen's image handed on) */
-static void flush(int final, int present) {
-  close_pass();
+/* ---- the submit thread: frame N's replay, its submit and its present, while the game thread records N + 1 (MT3DX_VK_THREAD=0: all on the
+ * game thread, as before). The Retroid's heavy frames spent 4-8 ms of their 16.7 here, on the game thread: replaying 500 draws, the driver's
+ * submit, waiting for a free screen image. One frame at a time: frame N is handed on only once N - 1 is through, so the slot the game thread
+ * goes on to (N + 1's, N - 1's before) is never still being replayed. ---- */
+static struct {
+  pthread_t th;
+  pthread_mutex_t m;
+  pthread_cond_t cv;
+  int on;     /* -1 not decided, 0 off, 1 the thread runs */
+  int busy;   /* a frame handed on, not yet through */
+  int result; /* the last present's (1 the swapchain must be made again), for the next vkgl_present */
+  vframe *f;
+  rec_t rec;
+} W = { .on = -1 };
+
+/* the record so far into f's command buffer and to the GPU (and, at the frame's end, the screen's image handed on) */
+static void flush_rec(vframe *f, rec_t *r, int final, int present) {
   VkCommandBuffer cmds[2];
   uint32_t n = 0;
-  if (F->up.open) {
-    VKCHECK(vkEndCommandBuffer(F->up.cmd));
-    F->up.open = 0;
-    cmds[n++] = F->up.cmd;
+  if (f->up.open) {
+    VKCHECK(vkEndCommandBuffer(f->up.cmd));
+    f->up.open = 0;
+    cmds[n++] = f->up.cmd;
   }
   VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  VKCHECK(vkBeginCommandBuffer(F->cmd, &bi));
-  replay(F->cmd, final);
-  VKCHECK(vkEndCommandBuffer(F->cmd));
-  cmds[n++] = F->cmd;
+  VKCHECK(vkBeginCommandBuffer(f->cmd, &bi));
+  RP = r, RP_F = f;
+  replay(f->cmd, final);
+  RP = NULL, RP_F = NULL;
+  VKCHECK(vkEndCommandBuffer(f->cmd));
+  cmds[n++] = f->cmd;
   VkSemaphore wait = VK_NULL_HANDLE, signal = VK_NULL_HANDLE;
-  if (S.acquired && !S.headless && !S_waited) wait = F->acquire, S_waited = 1;
-  if (present && S.acquired && !S.headless) signal = F->render_done;
-  submit(cmds, n, wait, signal, F->fence);
-  F->submitted = 1;
+  if (S.acquired && !S.headless && !S_waited) wait = f->acquire, S_waited = 1;
+  if (present && S.acquired && !S.headless) signal = f->render_done;
+  submit(cmds, n, wait, signal, f->fence);
+  f->submitted = 1;
+}
+
+/* the screen's image handed on (after flush_rec's last): 0, 1 the swapchain must be made again, -1 failed */
+static int present_now(vframe *f) {
+  int r = 0;
+  if (S.acquired && !S.headless) {
+    VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+    pi.waitSemaphoreCount = 1;
+    pi.pWaitSemaphores = &f->render_done;
+    pi.swapchainCount = 1;
+    pi.pSwapchains = &S.chain;
+    pi.pImageIndices = &S.cur;
+    pthread_mutex_lock(&D.qlock);
+    VkResult pr = vkQueuePresentKHR(D.q, &pi);
+    pthread_mutex_unlock(&D.qlock);
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR) r = 1;
+    else if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) r = -1;
+  }
+  if (S_out_of_date) r = r ? r : 1, S_out_of_date = 0;
+  S.acquired = 0;
+  S_waited = 0;
+  return r;
+}
+
+static void *submit_thread(void *arg) {
+  (void)arg;
+  pthread_mutex_lock(&W.m);
+  for (;;) {
+    while (!W.busy) pthread_cond_wait(&W.cv, &W.m);
+    pthread_mutex_unlock(&W.m);
+    flush_rec(W.f, &W.rec, 1, 1);
+    int r = present_now(W.f);
+    pthread_mutex_lock(&W.m);
+    if (r && !W.result) W.result = r;
+    W.busy = 0;
+    pthread_cond_broadcast(&W.cv);
+  }
+  return NULL;
+}
+
+/* the frame handed on, if any, through: the submit thread is idle after it (before anything waits for the GPU or changes the screen) */
+static void submit_idle(void) {
+  if (W.on != 1) return;
+  pthread_mutex_lock(&W.m);
+  while (W.busy) pthread_cond_wait(&W.cv, &W.m);
+  pthread_mutex_unlock(&W.m);
+}
+
+static int submit_thread_on(void) {
+  if (W.on < 0) {
+    const char *e = getenv("MT3DX_VK_THREAD");
+    W.on = !(e && atoi(e) == 0);
+    if (W.on) {
+      pthread_mutex_init(&W.m, NULL);
+      pthread_cond_init(&W.cv, NULL);
+      if (pthread_create(&W.th, NULL, submit_thread, NULL) != 0) W.on = 0;
+    }
+    logf_("%s", W.on ? "frames replayed, submitted and presented on a thread of their own (MT3DX_VK_THREAD=0: on the game's)"
+                     : "frames replayed, submitted and presented on the game's thread (MT3DX_VK_THREAD=0)");
+  }
+  return W.on == 1;
+}
+
+/* the game thread's record as one */
+static rec_t rec_here(void) {
+  rec_t r = { ops, n_ops, cap_ops, items, n_items, cap_items, vbb, vbo, vbs, n_vb, cap_vb, D.serial };
+  return r;
+}
+
+/* the frame so far to the GPU, here on the game thread (a glFinish, a glReadPixels: the frame handed on before it through first) */
+static void flush(int final, int present) {
+  close_pass();
+  submit_idle();
+  rec_t r = rec_here();
+  flush_rec(F, &r, final, present);
   n_ops = n_items = n_vb = 0;
 }
 
@@ -2916,24 +3041,27 @@ static void flush_wait(void) {
 }
 
 int vkgl_present(void) {
-  flush(1, 1);
   int r = 0;
-  if (S.acquired && !S.headless) {
-    VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
-    pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &F->render_done;
-    pi.swapchainCount = 1;
-    pi.pSwapchains = &S.chain;
-    pi.pImageIndices = &S.cur;
-    pthread_mutex_lock(&D.qlock);
-    VkResult pr = vkQueuePresentKHR(D.q, &pi);
-    pthread_mutex_unlock(&D.qlock);
-    if (pr == VK_ERROR_OUT_OF_DATE_KHR) r = 1;
-    else if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) r = -1;
+  if (submit_thread_on()) {
+    close_pass();
+    submit_idle(); /* (frame N - 1 through: its record's arrays free for frame N + 1's) */
+    pthread_mutex_lock(&W.m);
+    r = W.result, W.result = 0;
+    /* this frame's record to the thread, the last one's arrays back to be recorded into */
+    rec_t mine = rec_here();
+    rec_t old = W.rec;
+    W.rec = mine;
+    ops = old.ops, cap_ops = old.cap_ops, items = old.items, cap_items = old.cap_items;
+    vbb = old.vbb, vbo = old.vbo, vbs = old.vbs, cap_vb = cap_vbo = cap_vbs = old.cap_vb;
+    n_ops = n_items = n_vb = 0;
+    W.f = F;
+    W.busy = 1;
+    pthread_cond_broadcast(&W.cv);
+    pthread_mutex_unlock(&W.m);
+  } else {
+    flush(1, 1);
+    r = present_now(F);
   }
-  if (S_out_of_date) r = r ? r : 1, S_out_of_date = 0;
-  S.acquired = 0;
-  S_waited = 0;
   D.serial++;
   frame_begin();
   return r;
@@ -2965,6 +3093,8 @@ static void screen_free(void) {
 void vkgl_screen_size(int *w, int *h) { *w = S.w, *h = S.h; }
 
 int vkgl_surface(VkSurfaceKHR surface, int w, int h) {
+  submit_idle();
+  W.result = 0; /* (an old swapchain's "made again": this is the new one) */
   if (n_ops) flush_wait(); /* (what was drawn for the old one) */
   VkSwapchainKHR old = S.chain;
   screen_free();
@@ -3068,6 +3198,7 @@ int vkgl_surface(VkSurfaceKHR surface, int w, int h) {
 }
 
 void vkgl_release_surface(void) {
+  submit_idle();
   if (n_ops) flush_wait();
   screen_free();
   if (S.chain) vkDestroySwapchainKHR(D.dev, S.chain, NULL);
@@ -3288,6 +3419,7 @@ int vkgl_create(const char *const *inst_ext, int n_ext) {
   pthread_mutex_init(&D.lock, NULL);
   pthread_mutex_init(&D.qlock, NULL);
   pthread_mutex_init(&D.plock, NULL);
+  pthread_mutex_init(&D.fblock, NULL);
   VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
   app.pApplicationName = "WMMT3DX port";
   app.apiVersion = VK_API_VERSION_1_0;

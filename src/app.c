@@ -2365,6 +2365,11 @@ void app_aspect_row(int on) { G.menu.aspect_row = on != 0; }
 int app_aspect(void) { return G.menu.aspect; }
 void app_loader_row(int on) { G.menu.loader_row = on != 0; }
 void app_pc_row(int on) { G.menu.pc_row = on != 0; }
+void app_pc_api_set(int api) { /* (the player's fallback after a crash on Vulkan, issue 80: the GRAPHICS API it now runs on, saved) */
+  if (api < 0 || api >= MENU_PC_APIS || G.menu.pc_api == api) return;
+  G.menu.pc_api = api;
+  options_save();
+}
 int app_pc_pace(void) { return G.menu.pc_pace; }
 int app_pc_log(void) { return G.menu.pc_log; }
 void app_firewall_row(int on) { G.menu.fw_row = on != 0; }

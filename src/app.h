@@ -58,6 +58,7 @@ int app_loader_pref(const char *dir);
 /* the Windows player's DEBUG OPTIONS rows: app_pc_row(1) gives them; app_pc_pref reads the saved GRAPHICS API, FRAME PACING and FRAME TIMING LOG
  * (menu.h MENU_PC_API_*, MENU_PC_PACE_*, 0/1) from a save folder before the game starts; the pacing and the log apply at once (app_pc_pace, app_pc_log) */
 void app_pc_row(int on);
+void app_pc_api_set(int api); /* the GRAPHICS API set and saved (the player's fallback to D3D11 after a crash on Vulkan) */
 void app_pc_pref(const char *dir, int out[3]);
 int app_pc_pace(void);
 int app_pc_log(void);

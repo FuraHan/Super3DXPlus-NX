@@ -372,13 +372,25 @@ static void lowlat_wait(void) {
   /* (test log: a frame begun a refresh or more after the last one's, and why: its work ran past the refresh, or the callback came late) */
   static long prev_vs;
   static double prev_out;
-  static int frames, late;
+  static int frames, late, overran;
+  static long period = 16666667; /* a refresh, ns: the shortest gap seen between two frames' refreshes (60.3 Hz on the Retroid) */
   const double t_in = now_s();
   if (prev_out > 0) perf_hint(t_in - prev_out);
+  /* A frame whose work ran past the next refresh: the next frame starts at once, not at the refresh after (one frame queued, as without the wait).
+   * Waiting cost a whole refresh for every frame a little over one, and a race that fell behind ran two steps a frame, each over a refresh again:
+   * held at 30 fps for good (the Retroid's story races, 1.1.2's perf.log). Once the frames fit a refresh again, each waits for one as before. */
+  if (prev_vs && (long)(t_in * 1e9) - prev_vs > period + period / 8) {
+    ++overran;
+    const long behind = (long)(t_in * 1e9) - prev_vs;
+    prev_vs += behind / period * period; /* (the refresh just passed: the frame after this one waits for the next) */
+    prev_out = t_in;
+    return;
+  }
   const long vs = next_vsync();
   const double t_out = now_s();
   if (vs && prev_vs) {
     const double gap = (double)(vs - prev_vs) * 1e-6;
+    if (vs - prev_vs > 8000000 && vs - prev_vs < period) period = vs - prev_vs;
     ++frames;
     if (gap > 25.0) {
       ++late;
@@ -389,8 +401,8 @@ static void lowlat_wait(void) {
               (FT_P0 - FT_RUMBLE) * 1e3, (FT_P1 - FT_P0) * 1e3, (t_in - FT_P1) * 1e3);
     }
     if (frames >= 3600) {
-      fprintf(stderr, "lowlat: %d of %d frames began a refresh late\n", late, frames);
-      frames = late = 0;
+      fprintf(stderr, "lowlat: %d of %d frames began a refresh late; %d frames ran past a refresh, the next begun at once\n", late, frames, overran);
+      frames = late = overran = 0;
     }
   }
   prev_vs = vs, prev_out = t_out;

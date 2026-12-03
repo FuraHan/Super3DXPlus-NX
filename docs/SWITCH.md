@@ -81,9 +81,11 @@ first (`./setup.sh` on Linux/macOS or `setup.bat` on Windows) so your converted
 ```
 
 On Windows, double-click `setup-switch.bat` (or drag & drop your `Super3DXPlus-Export`
-folder onto it). It reuses your already-converted `data/`, regenerates only the fast
-C headers + synchronized `phys.img` when needed, builds `super3dx+nx.nro`, and stages
-`output-switch/switch/super3dx+nx/` ready to copy to your SD card.
+folder onto it). Pass `-y` / `--yes` to auto-accept installation prompts. It reuses
+your already-converted `data/`, checks for and offers to install any missing build tools
+(`.super3dx/venv`, portable Zig, and devkitPro / Switch portlibs), regenerates only the
+fast C headers + synchronized `phys.img` when needed, builds `super3dx+nx.nro`, and
+stages `output-switch/switch/super3dx+nx/` ready to copy to your SD card.
 
 ### Option B — Direct NRO Compile
 
@@ -148,10 +150,11 @@ sdmc:/switch/
     └── save/                 ← created automatically on first launch
 ```
 
-The NRO and `data/` must be **siblings directly inside** `super3dx+nx/`. Do not
-nest another folder inside, and do not rename the NRO or the `data` folder. The
-game looks for `sdmc:/switch/super3dx+nx/data/menu.bin`; if it is missing, it
-writes the reason to `save/log.txt` and exits.
+The `.nro` supports **dynamic folders**: you can rename the folder or the `.nro`
+(or place both together anywhere on `sdmc:/`, e.g. `sdmc:/switch/wmmt3dx/`). Keep
+`data/` beside the `.nro` (or inside `sdmc:/switch/<any_folder>/data/` for emulators
+like Ryujinx where `argv[0]` has no SD path). If `data/menu.bin` is missing, the game
+writes the reason to `save/log.txt` beside the `.nro` and exits.
 
 ### Step C — launch
 

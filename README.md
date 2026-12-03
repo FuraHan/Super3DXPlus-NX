@@ -18,7 +18,8 @@ An unofficial **Nintendo Switch** homebrew port of *Wangan Midnight Maximum Tune
 - **Native 60 FPS Performance:** Runs via OpenGL ES (`switch-mesa`) with Switch-tuned performance shims, 8 MB physics stack, and safe Horizon OS DVFS clock boost via `clkrst` (`sys-clk` compatible, restored on exit).
 - **Native Switch Controls & HD Rumble:** Physical Switch button labels (`A`/`B`/`X`/`Y`/`ZL`/`ZR`/`L`/`R`/`+`/`-`), rebindable buttons/axes, capacitive touch menu navigation, and native `libnx` HD Rumble.
 - **Complete Game Modes:** Story Mode (with Win Streak, Mileage Tally, and Car Aura), 10 Outrun, Time Attack, Free Drive, and LAN/Online Versus.
-- **Reuses Existing Desktop Builds:** Run `./setup.sh` / `setup.bat` once for Linux/Windows/macOS, then run `./setup-switch.sh` / `setup-switch.bat` (or pass an existing `Super3DXPlus-Export` / `Super3DXPlus-Japan` folder) to build `super3dx+nx.nro` and stage `output-switch/` without redoing asset conversion.
+- **Reuses Existing Desktop Builds & Offers Tool Setup:** Run `./setup.sh` / `setup.bat` once for Linux/Windows/macOS, then run `./setup-switch.sh` / `setup-switch.bat` (pass `-y` / `--yes` to auto-accept prompts). It detects and offers to install missing tools (`.super3dx/venv`, Zig, devkitPro / Switch portlibs), reuses your converted `data/`, builds `super3dx+nx.nro`, and stages `output-switch/`.
+- **Dynamic SD Card Folders:** `super3dx+nx.nro` automatically locates `data/` and `save/` beside itself regardless of folder name (plus scans `sdmc:/switch/*/` as a fallback for emulators like Ryujinx).
 
 ---
 
@@ -49,8 +50,9 @@ An unofficial **Nintendo Switch** homebrew port of *Wangan Midnight Maximum Tune
    - **Linux / macOS:** Run `./setup-switch.sh` (or `./setup-switch.sh /path/to/Super3DXPlus-Export`).
 4. The script will automatically:
    - Reuse the already-converted `data/` from your desktop build (no hour-long re-conversion).
+   - Check for and offer to install any missing tools (local Python `.super3dx/venv`, Zig, and devkitPro / Switch portlibs; pass `-y` / `--yes` to auto-accept).
    - Verify or regenerate matching C headers + synchronized `data/phys.img` (`gensrc`) if needed.
-   - Compile `super3dx+nx.nro` (using system devkitPro, Windows MSYS2, or portable Linux devkitPro) and package everything into `output-switch/`.
+   - Compile `super3dx+nx.nro` and package everything into `output-switch/`.
 
 > [!WARNING]
 > Always keep `super3dx+nx.nro` and `data/phys.img` from the **exact same build**. Mixing files from different builds will cause `rc: bad address` crashes when entering a race.

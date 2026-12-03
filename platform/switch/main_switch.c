@@ -18,6 +18,8 @@
  */
 #include <SDL.h>
 #include <SDL_thread.h>
+#include <dirent.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -594,6 +596,120 @@ static int file_exists(const char *path) {
   return 1;
 }
 
+static void mkdir_p(const char *path) {
+  if (!path || !path[0]) return;
+  char buf[1024];
+  size_t len = strlen(path);
+  if (len >= sizeof buf) return;
+  memcpy(buf, path, len + 1);
+  while (len > 1 && buf[len - 1] == '/') {
+    if (len >= 6 && !strncmp(buf, "sdmc:/", 6) && len == 6) break;
+    buf[--len] = '\0';
+  }
+  size_t i = 0;
+  if (!strncmp(buf, "sdmc:/", 6)) i = 6;
+  else if (buf[0] == '/') i = 1;
+  for (; buf[i]; ++i) {
+    if (buf[i] == '/') {
+      buf[i] = '\0';
+      mkdir(buf, 0755);
+      buf[i] = '/';
+    }
+  }
+  mkdir(buf, 0755);
+}
+
+static void join_path(char *out, size_t out_sz, const char *base, const char *sub) {
+  size_t blen = strlen(base);
+  while (blen > 1 && base[blen - 1] == '/') blen--;
+  if (blen == 1 && base[0] == '/') snprintf(out, out_sz, "/%s", sub);
+  else if (blen == 5 && !strncmp(base, "sdmc:", 5)) snprintf(out, out_sz, "sdmc:/%s", sub);
+  else snprintf(out, out_sz, "%.*s/%s", (int)blen, base, sub);
+}
+
+static void extract_nro_dir(const char *argv0, char *dir_out, size_t dir_sz, char *stem_out, size_t stem_sz) {
+  dir_out[0] = '\0';
+  stem_out[0] = '\0';
+  if (!argv0 || !argv0[0]) return;
+  char norm[1024];
+  size_t j = 0;
+#ifdef __SWITCH__
+  if (argv0[0] == '/') {
+    memcpy(norm, "sdmc:", 5);
+    j = 5;
+  }
+#endif
+  for (size_t i = 0; argv0[i] && j + 1 < sizeof norm; ++i) {
+    char c = argv0[i] == '\\' ? '/' : argv0[i];
+    if (c == '/' && j > 0 && norm[j - 1] == '/') continue;
+    norm[j++] = c;
+  }
+  norm[j] = '\0';
+
+  const char *slash = strrchr(norm, '/');
+  const char *base = slash ? slash + 1 : norm;
+  if (slash && slash > norm) {
+    size_t dlen = (size_t)(slash - norm);
+    if (dlen == 5 && !strncmp(norm, "sdmc:", 5)) {
+      snprintf(dir_out, dir_sz, "sdmc:/");
+    } else if (dlen < dir_sz) {
+      memcpy(dir_out, norm, dlen);
+      dir_out[dlen] = '\0';
+    }
+  } else if (slash == norm) {
+    snprintf(dir_out, dir_sz, "/");
+  }
+
+  size_t blen = strlen(base);
+  if (blen > 4 &&
+      (base[blen - 4] == '.') &&
+      (base[blen - 3] == 'n' || base[blen - 3] == 'N') &&
+      (base[blen - 2] == 'r' || base[blen - 2] == 'R') &&
+      (base[blen - 1] == 'o' || base[blen - 1] == 'O')) {
+    blen -= 4;
+  }
+  if (blen > 0 && blen < stem_sz) {
+    memcpy(stem_out, base, blen);
+    stem_out[blen] = '\0';
+  }
+}
+
+static int try_base_dir(const char *base, char *data_out, size_t data_sz, char *save_out, size_t save_sz) {
+  if (!base || !base[0]) return 0;
+  char cand_data[1024], probe[1100];
+  join_path(cand_data, sizeof cand_data, base, "data");
+  join_path(probe, sizeof probe, cand_data, "menu.bin");
+  if (!file_exists(probe)) return 0;
+  snprintf(data_out, data_sz, "%s", cand_data);
+  if (save_out && save_sz > 0) join_path(save_out, save_sz, base, "save");
+  return 1;
+}
+
+static int scan_switch_dir_for_data(char *data_out, size_t data_sz, char *save_out, size_t save_sz) {
+  static const char *const preferred[] = {
+    "sdmc:/switch/super3dx+nx",
+    "sdmc:/switch/super3dxplus",
+  };
+  for (size_t i = 0; i < sizeof preferred / sizeof preferred[0]; ++i) {
+    if (try_base_dir(preferred[i], data_out, data_sz, save_out, save_sz)) return 1;
+  }
+  DIR *d = opendir("sdmc:/switch");
+  if (!d) return 0;
+  struct dirent *ent;
+  while ((ent = readdir(d)) != NULL) {
+    if (ent->d_name[0] == '.' && (ent->d_name[1] == '\0' || (ent->d_name[1] == '.' && ent->d_name[2] == '\0')))
+      continue;
+    char cand[1024];
+    snprintf(cand, sizeof cand, "sdmc:/switch/%s", ent->d_name);
+    if (try_base_dir(cand, data_out, data_sz, save_out, save_sz)) {
+      closedir(d);
+      return 1;
+    }
+  }
+  closedir(d);
+  return 0;
+}
+
 static void poll_events(int *left_down, int *finger_down) {
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
@@ -691,76 +807,57 @@ int main(int argc, char **argv) {
   }
 
   static char resolved_data[1024], resolved_save[1024];
-  /* 1. Try directory of argv[0] (e.g. sdmc:/switch/super3dxplus/super3dx.nro) */
-  if (!data && argc > 0 && argv[0]) {
-    const char *slash = strrchr(argv[0], '/');
-    if (slash && slash > argv[0]) {
-      size_t dlen = (size_t)(slash - argv[0]);
-      if (dlen < sizeof resolved_data - 32) {
-        char probe[1100];
-        snprintf(resolved_data, sizeof resolved_data, "%.*s/data", (int)dlen, argv[0]);
-        snprintf(probe, sizeof probe, "%s/menu.bin", resolved_data);
-        if (file_exists(probe)) {
-          data = resolved_data;
-          if (!save) {
-            snprintf(resolved_save, sizeof resolved_save, "%.*s/save", (int)dlen, argv[0]);
-            save = resolved_save;
-          }
-        }
-      }
-    }
-  }
-  /* 2. Standard Switch SD card fallback: sdmc:/switch/super3dx+nx/{data,save},
-   *    with legacy sdmc:/switch/super3dxplus/{data,save} also supported automatically. */
-  if (!data) {
-    if (file_exists("sdmc:/switch/super3dx+nx/data/menu.bin")) {
-      snprintf(resolved_data, sizeof resolved_data, "sdmc:/switch/super3dx+nx/data");
-      data = resolved_data;
-      if (!save) {
-        snprintf(resolved_save, sizeof resolved_save, "sdmc:/switch/super3dx+nx/save");
-        save = resolved_save;
-      }
-    } else if (file_exists("sdmc:/switch/super3dxplus/data/menu.bin")) {
-      snprintf(resolved_data, sizeof resolved_data, "sdmc:/switch/super3dxplus/data");
-      data = resolved_data;
-      if (!save) {
-        snprintf(resolved_save, sizeof resolved_save, "sdmc:/switch/super3dxplus/save");
-        save = resolved_save;
-      }
-    } else if (file_exists("data/menu.bin")) {
-      snprintf(resolved_data, sizeof resolved_data, "data");
-      data = resolved_data;
-      if (!save) {
-        snprintf(resolved_save, sizeof resolved_save, "save");
-        save = resolved_save;
-      }
-    } else {
-      snprintf(resolved_data, sizeof resolved_data, "sdmc:/switch/super3dx+nx/data");
-      data = resolved_data;
-      if (!save) {
-        snprintf(resolved_save, sizeof resolved_save, "sdmc:/switch/super3dx+nx/save");
-        save = resolved_save;
-      }
-    }
-  }
+  char nro_dir[1024], nro_stem[256], cwd[1024];
+  nro_dir[0] = '\0';
+  nro_stem[0] = '\0';
+  cwd[0] = '\0';
+  if (argc > 0 && argv[0]) extract_nro_dir(argv[0], nro_dir, sizeof nro_dir, nro_stem, sizeof nro_stem);
+  if (!getcwd(cwd, sizeof cwd)) cwd[0] = '\0';
 
-  mkdir("sdmc:/switch", 0755);
-  if (save) {
-    const char *slash = strrchr(save, '/');
-    if (slash && slash > save) {
-      char parent[1024];
-      size_t plen = (size_t)(slash - save);
-      if (plen < sizeof parent) {
-        memcpy(parent, save, plen);
-        parent[plen] = '\0';
-        mkdir(parent, 0755);
-      }
+  /* Dynamic folder discovery (works from any SD folder name/path, hbmenu, Sphaira, forwarders, and Ryujinx):
+   * 1. Directory containing the .nro itself (argv[0] -> <nro_dir>/data)
+   * 2. Flat hbmenu layout (<nro_dir>/<nro_stem>/data, e.g. sdmc:/switch/wmmt.nro + sdmc:/switch/wmmt/data)
+   * 3. Current working directory (<cwd>/data)
+   * 4. Known defaults (super3dx+nx, super3dxplus) then dynamic scan of sdmc:/switch/<any_folder>/data
+   * 5. Relative data/menu.bin */
+  if (!data) {
+    char *save_dst = save ? NULL : resolved_save;
+    size_t save_sz = save ? 0 : sizeof resolved_save;
+    int found = 0;
+
+    if (nro_dir[0] && try_base_dir(nro_dir, resolved_data, sizeof resolved_data, save_dst, save_sz)) {
+      found = 1;
     }
-    mkdir(save, 0755);
+    if (!found && nro_dir[0] && nro_stem[0]) {
+      char sub[1024];
+      join_path(sub, sizeof sub, nro_dir, nro_stem);
+      if (try_base_dir(sub, resolved_data, sizeof resolved_data, save_dst, save_sz)) found = 1;
+    }
+    if (!found && cwd[0] && try_base_dir(cwd, resolved_data, sizeof resolved_data, save_dst, save_sz)) {
+      found = 1;
+    }
+    if (!found && scan_switch_dir_for_data(resolved_data, sizeof resolved_data, save_dst, save_sz)) {
+      found = 1;
+    }
+    if (!found && file_exists("data/menu.bin")) {
+      snprintf(resolved_data, sizeof resolved_data, "data");
+      if (save_dst) snprintf(resolved_save, sizeof resolved_save, "save");
+      found = 1;
+    }
+    if (!found) {
+      /* Put fallback error log beside the .nro if its SD directory is known, else in default folder. */
+      const char *fallback_base = "sdmc:/switch/super3dx+nx";
+      if (nro_dir[0] && (!strncmp(nro_dir, "sdmc:/", 6) || nro_dir[0] == '/')) fallback_base = nro_dir;
+      join_path(resolved_data, sizeof resolved_data, fallback_base, "data");
+      if (save_dst) join_path(resolved_save, sizeof resolved_save, fallback_base, "save");
+    }
+    data = resolved_data;
+    if (!save) save = resolved_save;
   }
 
   snprintf(P.data_dir, sizeof P.data_dir, "%s", data);
   snprintf(P.save_dir, sizeof P.save_dir, "%s", save ? save : data);
+  mkdir_p(P.save_dir);
 
   /* Redirect stderr to <save_dir>/log.txt on Switch with full 64 KB RAM buffering (_IOFBF)
    * so per-frame fprintf(stderr, ...) calls never stall on synchronous SD card writes. */
@@ -777,6 +874,8 @@ int main(int argc, char **argv) {
   }
 
   fprintf(stderr, "Super3DX+ NX Nintendo Switch build starting\n");
+  fprintf(stderr, "argv[0]:  %s\n", (argc > 0 && argv[0]) ? argv[0] : "(none)");
+  fprintf(stderr, "cwd:      %s\n", cwd[0] ? cwd : "(none)");
   fprintf(stderr, "data_dir: %s\n", P.data_dir);
   fprintf(stderr, "save_dir: %s\n", P.save_dir);
 #ifdef __SWITCH__
@@ -793,7 +892,7 @@ int main(int argc, char **argv) {
     snprintf(probe, sizeof probe, "%s/menu.bin", P.data_dir);
     if (!file_exists(probe)) {
       fprintf(stderr, "ERROR: Game data not found at %s\n"
-                      "Copy your converted data/ folder to sdmc:/switch/super3dx+nx/data on your SD card.\n",
+                      "Place your converted data/ folder next to the .nro (or in sdmc:/switch/<any_folder>/data/).\n",
               probe);
 #ifdef __SWITCH__
       nx_boost_clocks_restore();

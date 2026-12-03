@@ -9,6 +9,7 @@
     python build.py package [--target T]         build/<target>/ with the player, its libraries, data/ and play.bat/play.sh, to zip up
     python build.py all <arcade root>            data, exe and package in one go
     python build.py switch                       Switch homebrew: platform/switch/super3dx+nx.nro (needs devkitPro, see docs/SWITCH.md)
+    python build.py switch-setup [build folder]  guided Switch setup reusing an already-built desktop port (./setup-switch.sh)
 
 Targets: `windows` (default on Windows), `linux` (default on Linux; the Raspberry Pi 5 is the same build, made on the Pi or
 with --target pi from another machine with a sysroot, see docs/PI.md), `macos` (default on macOS: the same GLES2 sources over
@@ -997,8 +998,8 @@ def wizard(folder, opt, jobs, full=False):
     return 0
 
 
-def _guided(which_one, jobs):
-    """the Raspberry Pi / Android setups (tools/setup_pi.py, tools/setup_android.py): run after the main setup"""
+def _guided(which_one, jobs, extra=None):
+    """the Raspberry Pi / Android / Switch setups (tools/setup_*.py): run after the main setup"""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(errors="replace")
@@ -1006,6 +1007,9 @@ def _guided(which_one, jobs):
             pass
     try:
         ensure_modules()
+        if which_one == "switch-setup":
+            mod = __import__("setup_switch")
+            sys.exit(mod.run(os.path.abspath(__file__), jobs, extra))
         mod = __import__("setup_pi" if which_one == "pi" else "setup_android")
         sys.exit(mod.run(os.path.abspath(__file__), jobs))
     except KeyboardInterrupt:
@@ -1072,7 +1076,7 @@ def switch_build():
 def main():
     os.environ["PYTHONUTF8"] = "1"  # every Python tool this starts reads and writes UTF-8 (the Windows default, cp1252, cannot hold the Japanese text)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", nargs="?", default="wizard", choices=["wizard", "update", "pi", "android", "switch", "gensrc", "refresh", "doctor", "setup-zig", "setup-sdl2", "data", "exe", "package", "all"])
+    ap.add_argument("cmd", nargs="?", default="wizard", choices=["wizard", "update", "pi", "android", "switch", "switch-setup", "gensrc", "refresh", "doctor", "setup-zig", "setup-sdl2", "data", "exe", "package", "all"])
     ap.add_argument("arcade", nargs="?", help="the arcade dump: a folder with main and data/ (for data, all and wizard)")
     ap.add_argument("--target", choices=["windows", "linux", "pi", "macos"], default=("windows" if os.name == "nt" else "macos" if platform.system() == "Darwin" else "linux"))
     ap.add_argument("--cc", help="the C compiler command to use (e.g. 'zig cc -target x86_64-windows-gnu')")
@@ -1107,8 +1111,8 @@ def main():
             die("gensrc needs the arcade dump folder")
         pipeline("gen", a.arcade, "--phys")
         return
-    if a.cmd in ("pi", "android"):
-        _guided(a.cmd, a.jobs)
+    if a.cmd in ("pi", "android", "switch-setup"):
+        _guided(a.cmd, a.jobs, a.arcade)
         return
     if a.cmd == "switch":
         switch_build()

@@ -19,12 +19,16 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 
-# 2. Check devkitPro
+# 2. Check devkitPro (on Linux x86_64, build_switch.py can auto-download a portable toolchain if DEVKITPRO is unset)
 if [ -z "$DEVKITPRO" ] || [ ! -d "$DEVKITPRO/libnx" ]; then
-    echo "[ERROR] devkitPro / libnx not found."
-    echo "Make sure DEVKITPRO is set and these packages are installed:"
-    echo "  switch-dev, switch-sdl2, switch-mesa, switch-zlib"
-    exit 1
+    if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+        echo "[NOTE] System DEVKITPRO not found; will use portable devkitPro in platform/switch/.devkitpro/."
+    else
+        echo "[ERROR] devkitPro / libnx not found."
+        echo "Make sure DEVKITPRO is set and these packages are installed:"
+        echo "  switch-dev, switch-sdl2, switch-mesa, switch-zlib"
+        exit 1
+    fi
 fi
 
 # 3. Get WMMT 3DX+ dump folder

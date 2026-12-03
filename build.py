@@ -1046,7 +1046,7 @@ def msys2_path(path):
 
 
 def switch_build():
-    """Build the Switch NRO with devkitPro's make (see docs/SWITCH.md)."""
+    """Build the Switch NRO with devkitPro's make or the portable Linux builder (see docs/SWITCH.md)."""
     for f in GENERATED:
         if not os.path.isfile(os.path.join(ROOT, f)):
             die("missing %s: run `python build.py data <arcade root>` first" % f)
@@ -1057,12 +1057,15 @@ def switch_build():
         # devkitA64 tools on PATH, so no Windows-side env vars are needed.
         project = msys2_path(ROOT)
         run([bash, "--login", "-c", 'cd "%s" && make -C platform/switch' % project], cwd=ROOT)
+    elif os.environ.get("DEVKITPRO") and which("make"):
+        run(["make", "-C", os.path.join(ROOT, "platform", "switch")], cwd=ROOT)
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64"):
+        # Fall back to the self-contained portable devkitPro builder on Linux x86_64.
+        run([sys.executable, os.path.join(ROOT, "platform", "switch", "build_switch.py"), "build"], cwd=ROOT)
     else:
         if not which("make"):
             die("make not found: use devkitPro's MSYS2 shell, or build on Linux/macOS (see docs/SWITCH.md)")
-        if not os.environ.get("DEVKITPRO"):
-            die("DEVKITPRO is not set: install devkitPro, devkitA64, libnx, switch-sdl2, switch-mesa and switch-zlib (see docs/SWITCH.md)")
-        run(["make", "-C", os.path.join(ROOT, "platform", "switch")], cwd=ROOT)
+        die("DEVKITPRO is not set: install devkitPro, devkitA64, libnx, switch-sdl2, switch-mesa and switch-zlib (see docs/SWITCH.md)")
     say("Switch build: platform/switch/super3dx+nx.nro")
 
 

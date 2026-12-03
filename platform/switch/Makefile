@@ -1,7 +1,8 @@
-# Super3DX+ for Nintendo Switch (homebrew)
+# Super3DX+ NX for Nintendo Switch (homebrew)
 #
-# Builds super3dx+nx.nro from the shared src/ and the SDL2 backend, using
-# devkitPro's devkitA64 + libnx + switch-sdl2 (SDL2-for-Switch) + switch-mesa.
+# Builds super3dx+nx.nro from the shared src/, the dedicated Switch frontend
+# (platform/switch/main_switch.c + splitscreen.c), and the SDL2 audio/movie/wheel
+# helpers, using devkitPro's devkitA64 + libnx + switch-sdl2 + switch-mesa.
 #
 #   make -C platform/switch
 #
@@ -19,7 +20,7 @@
 .DEFAULT_GOAL := all
 
 ifeq ($(strip $(DEVKITPRO)),)
-$(error "DEVKITPRO is not set. Install devkitPro (https://devkitpro.org/wiki/Getting_Started/devkitPro) and build from its msys2 shell, or on Linux/macOS with DEVKITPRO exported.")
+$(error "DEVKITPRO is not set. Install devkitPro (https://devkitpro.org/wiki/Getting_Started/devkitPro) and build from its msys2 shell, or on Linux/macOS with DEVKITPRO exported (or run python3 platform/switch/build_switch.py on Linux).")
 endif
 
 TOPDIR ?= $(CURDIR)
@@ -30,17 +31,18 @@ include $(DEVKITPRO)/libnx/switch_rules
 # ----------------------------------------------------------------------------
 APP_TITLE	:=	Super3DX+NX
 APP_AUTHOR	:=	Super3DX+ contributors
-APP_VERSION	:=	1.0
+APP_VERSION	:=	1.1.2
 
 TARGET	:=	super3dx+nx
 BUILD	:=	build
 
 # switch_rules' template discovers .c files only in these directories (not
-# recursively): the shared game, the generated physics, the SDL2 backend and
-# this wrapper. stb_vorbis.c is #included by bgm.c, so third_party/stb stays on
-# the include path but is not compiled as its own translation unit.
+# recursively): the shared game, the generated physics, the SDL2 media/wheel
+# helpers, and platform/switch/. main_sdl.c and net_stub.c are filtered out
+# below because main_switch.c and net.c provide the Switch implementations.
 SOURCES	:=	../../src ../../src/phys ../../platform/sdl2 ../../platform/switch
-INCLUDES:=	../../src ../../src/phys ../../platform/sdl2 ../../platform/switch \
+INCLUDES:=	../../platform/switch/include ../../platform/switch \
+		../../src ../../src/phys ../../platform/sdl2 \
 		../../third_party/stb ../../third_party/khronos
 
 # ----------------------------------------------------------------------------
@@ -52,19 +54,37 @@ SDL2_CONFIG	?=	$(DEVKITPRO)/portlibs/switch/bin/sdl2-config
 SDL_CFLAGS	:=	$(shell $(SDL2_CONFIG) --cflags 2>/dev/null)
 SDL_LIBS	:=	$(shell $(SDL2_CONFIG) --libs 2>/dev/null)
 
-# main_sdl.c provides SDL's entry point; main_switch.c provides libnx's real
-# main(). SDL_MAIN_HANDLED stops switch-sdl2 from renaming it a second time.
-# WMMT_NO_NET_STUB excludes net_stub.c (net.c is the real implementation here).
-CFLAGS	:=	-g -O2 -ffunction-sections -fdata-sections $(ARCH) $(DEFINES) $(SDL_CFLAGS) \
-		-DWMMT_EGL -DWMMT_NO_NET_STUB -DSDL_MAIN_HANDLED -Dmain=sdl_main_entry -DNDEBUG
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__
+# Force-include platform/switch/nxport.h for thread-safe pread() and switch-mesa
+# GLES2 performance shims while keeping upstream src/ files unmodified.
+CFLAGS	:=	-g -O3 -std=gnu99 -ffp-contract=off -ffunction-sections -fdata-sections $(ARCH) $(DEFINES) $(SDL_CFLAGS) \
+		-D__SWITCH__ -DRC_FPT=double -DWMMT_EGL -DNDEBUG \
+		-include $(TOPDIR)/nxport.h
+CFLAGS	+=	$(INCLUDE)
 CXXFLAGS:=	$(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
 
-# The GLES2 stack is switch-mesa; -lnx must stay last. sdl2-config supplies
-# -lSDL2 (and may already list some of these; duplicates are harmless).
-LIBS	:=	$(SDL_LIBS) -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lstdc++ -lz -lnx -lm
+WRAP_FLAGS := \
+	-Wl,--wrap=bind_name \
+	-Wl,--wrap=bind_axis_name \
+	-Wl,--wrap=render_screen_env \
+	-Wl,--wrap=fopen \
+	-Wl,--wrap=rename \
+	-Wl,--wrap=car_start \
+	-Wl,--wrap=car_update \
+	-Wl,--wrap=render_begin \
+	-Wl,--wrap=render_blur_begin \
+	-Wl,--wrap=spark_step \
+	-Wl,--wrap=snd_update \
+	-Wl,--wrap=hud_draw \
+	-Wl,--wrap=glBindFramebuffer \
+	-Wl,--wrap=glViewport \
+	-Wl,--wrap=glScissor \
+	-Wl,--wrap=glDisable
+
+LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,--gc-sections $(WRAP_FLAGS) -Wl,-Map,$(notdir $*.map)
+
+# The GLES2 stack is switch-mesa; -lnx must stay after SDL2/mesa.
+LIBS	:=	$(SDL_LIBS) -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lz -lnx -lm -lpthread -lstdc++
 LIBDIRS	:=	$(PORTLIBS) $(LIBNX)
 
 # ----------------------------------------------------------------------------
@@ -81,13 +101,13 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+CFILES		:=	$(filter-out main_sdl.c net_stub.c,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
 CPPFILES	:=
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 
-export LD	:=	$(CC)
-export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o) $(addsuffix .o,$(BINFILES))
+export LD	:=	$(CXX)
+export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) p2_car.o $(SFILES:.s=.o) $(addsuffix .o,$(BINFILES))
 
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
@@ -126,9 +146,16 @@ else
 
 .PHONY: all
 
-DEPENDS	:=	$(OFILES:.o=.d)
+DEPENDS	:=	$(filter-out p2_car.d,$(OFILES:.o=.d))
 
 all: $(OUTPUT).nro
+
+# Duplicate car.o with car_* / CAR_SPEC_FD3S prefixed as p2_* for Player 2's
+# isolated physics state in 2-Player Local Split-Screen Versus.
+p2_car.o: car.o
+	@echo "generating p2_car.o ..."
+	@$(PREFIX)nm -g --defined-only car.o | awk 'NF>=3 && ($$NF ~ /^car_/ || $$NF == "CAR_SPEC_FD3S") { print $$NF " p2_" $$NF }' > p2_car_syms.txt
+	@$(PREFIX)objcopy --redefine-syms=p2_car_syms.txt car.o p2_car.o
 
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp $(SWITCH_ICON)
 

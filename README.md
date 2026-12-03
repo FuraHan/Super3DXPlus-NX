@@ -14,10 +14,12 @@ An unofficial **Nintendo Switch** homebrew port of *Wangan Midnight Maximum Tune
 
 ## Features
 
-- **Native 60 FPS Performance:** Runs at 1080p Docked / 720p Handheld via OpenGL ES 3.2 (`switch-mesa`).
-- **Controller-First Experience:** Full Joy-Con and Pro Controller menu navigation, rebindable buttons/axes, deadzone tuning, and rumble support.
-- **Complete Game Modes:** Story Mode (with Win Streak, Mileage Tally, and Car Aura), 10 Outrun, Time Attack, and LAN/Online Versus.
-- **Automated Build Scripts:** Includes `setup-switch.bat` (Windows) and `setup-switch.sh` (Linux/macOS) to automate physics recompilation (`--phys`), NRO compilation, and ready-to-copy SD card packaging.
+- **Up to Date with Super3DX+ v1.1.2:** Includes oncoming-lane traffic, stage effects (speed cameras, factory smoke, city street lights), tail-lamp trails, Free Drive, Time Attack records, `VS_BUILD 173`, and audio/visual refinements.
+- **Native 60 FPS Performance:** Runs via OpenGL ES (`switch-mesa`) with Switch-tuned performance shims, 8 MB physics stack, and safe Horizon OS DVFS clock boost via `clkrst` (`sys-clk` compatible, restored on exit).
+- **2-Player Local Vertical Split-Screen Versus:** Race head-to-head on a single Switch (`640×720` per player) with dual physics contexts, Pro Controller / Dual Joy-Con / Single Horizontal Joy-Con support, official Switch Controller Pairing Applet, P2 Saved Garage & New Car Select, and per-player HD Rumble.
+- **Native Switch Controls & HD Rumble:** Physical Switch button labels (`A`/`B`/`X`/`Y`/`ZL`/`ZR`/`L`/`R`/`+`/`-`), rebindable buttons/axes, capacitive touch menu navigation, and native `libnx` HD Rumble.
+- **Complete Game Modes:** Story Mode (with Win Streak, Mileage Tally, and Car Aura), 10 Outrun, Time Attack, Free Drive, and LAN/Online Versus.
+- **Automated Build Scripts:** Includes `setup-switch.bat` (Windows MSYS2), `setup-switch.sh` (Linux/macOS), and `platform/switch/build_switch.py` (optional portable Linux devkitPro builder).
 
 ---
 
@@ -77,6 +79,6 @@ sdmc:/
 ---
 
 ### 📜 Credits & License
-- **Nintendo Switch Port (Super3DXPlus-NX / NSwitch3DX+):** Holymagi
+- **Nintendo Switch Port (Super3DXPlus-NX / NSwitch3DX+):** Holymagi, FuraHan (dedicated Switch frontend, HD Rumble, `clkrst`, 2P Split-Screen Versus, v1.1.2 sync)
 - **Upstream Projects (Super3DX+ & Re3DX+):** [smolderyguest](<https://github.com/smolderyguest/Super3DXPlus>), [Allannn-sudo](<https://github.com/Allannn-sudo>), & other contributors — see `NOTICE.md` for full attributions.
 - **License:** Distributed under the **MIT License** — see `LICENSE` for details.

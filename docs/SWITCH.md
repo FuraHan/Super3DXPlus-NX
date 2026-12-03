@@ -1,9 +1,12 @@
 # Super3DX+NX — Nintendo Switch port
 
-`platform/switch/` builds `super3dx+nx.nro`, a Switch homebrew build of the same
-game code as the Windows, Linux and Android players. It uses **devkitA64 +
-libnx + switch-sdl2 (SDL2-for-Switch)** and reuses the normal SDL2 backend in
-`platform/sdl2/`; there is no separate game engine in this folder.
+`platform/switch/` builds `super3dx+nx.nro`, a Nintendo Switch homebrew port of
+upstream **Super3DX+ v1.1.2** using **devkitA64 + libnx + switch-sdl2 + switch-mesa**.
+It includes a dedicated Switch frontend (`main_switch.c`), 2-player local vertical
+split-screen versus (`splitscreen.c`), native Switch HD Rumble, official Horizon OS
+DVFS clock boost via `clkrst` (`sys-clk` compatible), physical Switch button labels,
+and POSIX/GLES shims (`nxport.h`, `include/sys/mman.h`) so upstream `src/` files
+stay unmodified.
 
 > Status: **tested on Switch hardware with the Export (English) build.** The
 > Japan (JPN) build has not been tried on Switch; use it at your own risk and
@@ -71,6 +74,11 @@ make -C platform/switch
 # or, from the project root:
 python build.py switch
 ```
+
+On **Linux x86_64**, if system `DEVKITPRO` is not installed, `python3 build.py switch`
+(or `python3 platform/switch/build_switch.py`) automatically downloads a self-contained
+portable devkitPro toolchain into `platform/switch/.devkitpro/` (which can be deleted
+at any time with `python3 platform/switch/build_switch.py clean-dkp`).
 
 On Windows, `python build.py switch` launches devkitPro's MSYS2 shell itself
 (`C:\devkitPro\msys2\usr\bin\bash.exe` by default), so `make` does not have to be
@@ -141,16 +149,61 @@ contains only this project's code, so it can be shared on its own.
 
 ## 5. Controls
 
-- **Menus:** the arcade game's menus are touch screens. Touch the Switch screen
-  directly — switch-sdl2 delivers touch as SDL finger events, and the SDL
-  backend maps them into game taps (including letterboxing on the 16:9 screen).
-- **Racing:** a Pro Controller or Joy-Con through SDL game-controller input.
-  Steering/accelerate/brake, shift, camera, reset and transmission are the
-  normal SDL bindings; the exact keys are in `docs/INPUT.md`.
-- **Versus:** LAN play uses the same `net.c` code as the desktop player. Both
-  machines must be on the same network and run the same build.
+Physical Nintendo Switch button labels match the in-game labels (`A` is the physical
+East button, `B` is South, etc.). All controls can be rebound in **CONTROLS** and are
+saved to `save/bindings`.
 
-## 6. Known limits / things to check on real hardware
+| Switch Input | Menu Action (Default) | Race Action (Default) |
+| :--- | :--- | :--- |
+| **A** (East) | Confirm / OK | Gas (Digital) |
+| **B** (South) | Back / Cancel | Brake (Digital) |
+| **ZR** | — | Gas (Trigger) |
+| **ZL** | Back / Cancel | Brake (Trigger) |
+| **R** | — | Shift Up |
+| **L** | — | Shift Down |
+| **Y** (West) | View / Change Screen | Change Camera View |
+| **X** (North) | — | Headlight Flash |
+| **+ (Plus)** | Start / Confirm | Pause Race |
+| **- (Minus)** | View / Change Screen / Pair Joy-Con (VS Lobby) | Change Camera View |
+| **Left Stick / D-Pad** | Navigate Menus | Steer Left / Right (D-Pad Up/Down also Shift) |
+| **Touchscreen** | Tap Menu Buttons | Touch HUD (if launched with `--hud touch`) |
+
+- **Versus (LAN / Online):** Uses the shared `net.c` / `vs_host.c` implementation (protocol `VS_BUILD 173` in v1.1.2). All machines must run the same protocol version.
+
+## 6. 2-Player Local Split-Screen Versus
+
+Play **2-Player Local Vertical Split-Screen Versus** (`640×720` Left for Player 1,
+`640×720` Right for Player 2) on a single Switch with either full controllers (Pro
+Controller, Dual Joy-Con, Handheld + Wireless) or two **Single Horizontal Joy-Cons**:
+
+1. Go to **PLAY → VERSUS → LOCAL BATTLE (LAN)** and select **HOST A GAME**.
+2. Press **`-` (Minus)** (or **`Y` / West** on a horizontal single Joy-Con) on the
+   Versus Lobby screen to open the official **Nintendo Switch Controller Pairing Applet**
+   (`hidLaShowControllerSupport`). Press **`SL + SR`** on detached Joy-Cons for single
+   horizontal mode, or **`L + R`** on full controllers.
+3. Press **`+` or `A`** on Controller 2 to join, use **`L` / `R`** (or **`SL` / `SR`**)
+   to switch between **Saved Garage** and **New Car Select**, and press **`A`** to mark
+   **2P READY**.
+4. Player 1 starts the race and picks the course and time of day. Both players get
+   independent cameras, HUD gauges/minimaps, and independent HD Rumble.
+
+| Single Horizontal Joy-Con Input | Action |
+| :--- | :--- |
+| **Analog Stick (Rotated 90°)** | Steer Left / Right & Navigate Menus |
+| **Right Face Button** (`Down` on L, `X` on R) | Gas / Confirm (`A`) |
+| **Bottom Face Button** (`Left` on L, `A` on R) | Brake / Back (`B`) |
+| **`SR` / `SL`** | Shift Up / Shift Down (Next / Prev Tab) |
+| **Top Face Button** (`Right` on L, `Y` on R) | Change Camera View |
+| **Left Face Button** (`Up` on L, `B` on R) | Headlight Flash (Race) / Pair Joy-Con (Lobby) |
+
+## 7. Performance, Clocks & Known Limits
+
+- **DVFS Clock Boost (`clkrst`):** On startup, `main_switch.c` requests Horizon OS's
+  official maximum DVFS table clocks (`1785 MHz CPU / 768 MHz GPU (460.8 MHz fallback) / 1600 MHz EMC`)
+  and immediately closes the `clkrst` sessions so `sys-clk` / overclock overlays can
+  still override clocks at any time. Original clocks are restored on exit.
+- **Full RAM Mode Required:** Always launch via **Title Takeover** (hold `R` while
+  launching an installed title) or a forwarder — Applet Mode does not have enough RAM.
 
 - The homebrew uses GLES2 through switch-mesa. If the screen stays black, check
   `save/log.txt`; the first thing to try is removing the `-lEGL -lGLESv2` from
@@ -163,7 +216,7 @@ contains only this project's code, so it can be shared on its own.
 - This build has not been signed for retail firmware; run it through the
   Homebrew Menu as usual.
 
-## 7. Publishing a fork
+## 8. Publishing a fork
 
 Keep the source tree source-only: keep the MIT license, `NOTICE` and credits,
 and never commit the converted `data/`, the arcade dump, generated game-derived

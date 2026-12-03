@@ -45,7 +45,10 @@ static struct {
   /* the races' machines (by PCB) as the players' ids, the newest RACES */
   uint32_t race[RACES], machine[RACES][NET_PLAYERS];
   int machines[RACES];
+  int solo; /* (FREE DRIVE: a race of the host's machine alone) */
 } H = { .fd = NET_NOFD };
+
+void vs_host_solo(int on) { H.solo = on != 0; }
 
 static void put32(unsigned char *p, uint32_t v) {
   p[0] = (unsigned char)v, p[1] = (unsigned char)(v >> 8), p[2] = (unsigned char)(v >> 16), p[3] = (unsigned char)(v >> 24);
@@ -184,7 +187,7 @@ static void got(const unsigned char *b, int len, const addr *from, double now, c
     return;
   }
   case START: {
-    if (i != 0 || len < 2 || H.n < 2) return;
+    if (i != 0 || len < 2 || H.n < (H.solo ? 1 : 2)) return;
     H.ramp = p[0], H.km = p[1];
     H.song = len >= 3 ? p[2] : 0;
     H.race_id = H.race_id + 1 ? H.race_id + 1 : 1;

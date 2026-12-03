@@ -19,11 +19,17 @@
 .SUFFIXES:
 .DEFAULT_GOAL := all
 
+TOPDIR ?= $(CURDIR)
+
 ifeq ($(strip $(DEVKITPRO)),)
+ifneq ($(wildcard $(TOPDIR)/.devkitpro/opt/devkitpro/libnx/switch_rules),)
+export DEVKITPRO := $(TOPDIR)/.devkitpro/opt/devkitpro
+export DEVKITA64 := $(DEVKITPRO)/devkitA64
+else
 $(error "DEVKITPRO is not set. Install devkitPro (https://devkitpro.org/wiki/Getting_Started/devkitPro) and build from its msys2 shell, or on Linux/macOS with DEVKITPRO exported (or run python3 platform/switch/build_switch.py on Linux).")
 endif
+endif
 
-TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
 # ----------------------------------------------------------------------------

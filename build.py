@@ -998,7 +998,7 @@ def wizard(folder, opt, jobs, full=False):
     return 0
 
 
-def _guided(which_one, jobs, extra=None):
+def _guided(which_one, jobs, extra=None, auto_yes=False):
     """the Raspberry Pi / Android / Switch setups (tools/setup_*.py): run after the main setup"""
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1006,10 +1006,10 @@ def _guided(which_one, jobs, extra=None):
         except Exception:
             pass
     try:
-        ensure_modules()
         if which_one == "switch-setup":
             mod = __import__("setup_switch")
-            sys.exit(mod.run(os.path.abspath(__file__), jobs, extra))
+            sys.exit(mod.run(os.path.abspath(__file__), jobs, extra, auto_yes))
+        ensure_modules()
         mod = __import__("setup_pi" if which_one == "pi" else "setup_android")
         sys.exit(mod.run(os.path.abspath(__file__), jobs))
     except KeyboardInterrupt:
@@ -1056,13 +1056,25 @@ def switch_build():
             die("missing %s: run `python build.py data <arcade root>` first" % f)
 
     bash = msys2_bash() if os.name == "nt" else None
+    local_dkp = os.path.join(ROOT, "platform", "switch", ".devkitpro", "opt", "devkitpro")
     if bash:
         # devkit-env.sh inside this shell sets DEVKITPRO and puts the
         # devkitA64 tools on PATH, so no Windows-side env vars are needed.
         project = msys2_path(ROOT)
         run([bash, "--login", "-c", 'cd "%s" && make -C platform/switch' % project], cwd=ROOT)
-    elif os.environ.get("DEVKITPRO") and which("make"):
-        run(["make", "-C", os.path.join(ROOT, "platform", "switch")], cwd=ROOT)
+    elif which("make") and (os.environ.get("DEVKITPRO") or os.path.isdir(os.path.join(local_dkp, "libnx"))):
+        env = dict(os.environ)
+        if not env.get("DEVKITPRO"):
+            env["DEVKITPRO"] = local_dkp
+            env["DEVKITA64"] = os.path.join(local_dkp, "devkitA64")
+            env["PATH"] = (
+                os.path.join(local_dkp, "tools", "bin")
+                + os.pathsep
+                + os.path.join(local_dkp, "devkitA64", "bin")
+                + os.pathsep
+                + env.get("PATH", "")
+            )
+        run(["make", "-C", os.path.join(ROOT, "platform", "switch")], cwd=ROOT, env=env)
     elif platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64"):
         # Fall back to the self-contained portable devkitPro builder on Linux x86_64.
         run([sys.executable, os.path.join(ROOT, "platform", "switch", "build_switch.py"), "build"], cwd=ROOT)
@@ -1085,6 +1097,7 @@ def main():
     ap.add_argument("--no-media", action="store_true", help="data: skip the sounds, music and movies")
     ap.add_argument("--steps", default="", help="refresh: these quick conversion steps too (comma separated, build.py STEP_ONLY)")
     ap.add_argument("--full", action="store_true", help="wizard: rebuild everything even if the earlier build is up to date")
+    ap.add_argument("-y", "--yes", dest="auto_yes", action="store_true", help="switch-setup: auto-accept prompts to install missing tools")
     a = ap.parse_args()
     if a.cmd == "wizard":
         try:
@@ -1112,7 +1125,7 @@ def main():
         pipeline("gen", a.arcade, "--phys")
         return
     if a.cmd in ("pi", "android", "switch-setup"):
-        _guided(a.cmd, a.jobs, a.arcade)
+        _guided(a.cmd, a.jobs, a.arcade, a.auto_yes)
         return
     if a.cmd == "switch":
         switch_build()

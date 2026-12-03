@@ -16,10 +16,9 @@ An unofficial **Nintendo Switch** homebrew port of *Wangan Midnight Maximum Tune
 
 - **Up to Date with Super3DX+ v1.1.2:** Includes oncoming-lane traffic, stage effects (speed cameras, factory smoke, city street lights), tail-lamp trails, Free Drive, Time Attack records, `VS_BUILD 173`, and audio/visual refinements.
 - **Native 60 FPS Performance:** Runs via OpenGL ES (`switch-mesa`) with Switch-tuned performance shims, 8 MB physics stack, and safe Horizon OS DVFS clock boost via `clkrst` (`sys-clk` compatible, restored on exit).
-- **2-Player Local Vertical Split-Screen Versus:** Race head-to-head on a single Switch (`640×720` per player) with dual physics contexts, Pro Controller / Dual Joy-Con / Single Horizontal Joy-Con support, official Switch Controller Pairing Applet, P2 Saved Garage & New Car Select, and per-player HD Rumble.
 - **Native Switch Controls & HD Rumble:** Physical Switch button labels (`A`/`B`/`X`/`Y`/`ZL`/`ZR`/`L`/`R`/`+`/`-`), rebindable buttons/axes, capacitive touch menu navigation, and native `libnx` HD Rumble.
 - **Complete Game Modes:** Story Mode (with Win Streak, Mileage Tally, and Car Aura), 10 Outrun, Time Attack, Free Drive, and LAN/Online Versus.
-- **Automated Build Scripts:** Includes `setup-switch.bat` (Windows MSYS2), `setup-switch.sh` (Linux/macOS), and `platform/switch/build_switch.py` (optional portable Linux devkitPro builder).
+- **Reuses Existing Desktop Builds:** Run `./setup.sh` / `setup.bat` once for Linux/Windows/macOS, then run `./setup-switch.sh` / `setup-switch.bat` (or pass an existing `Super3DXPlus-Export` / `Super3DXPlus-Japan` folder) to build `super3dx+nx.nro` and stage `output-switch/` without redoing asset conversion.
 
 ---
 
@@ -44,13 +43,14 @@ An unofficial **Nintendo Switch** homebrew port of *Wangan Midnight Maximum Tune
 ## Building from Source
 
 1. Clone or download this repository.
-2. Run the automated setup script for your OS:
-   - **Windows:** Double-click **`setup-switch.bat`** (or drag & drop your 3DX+ dump folder directly onto the script).
-   - **Linux / macOS:** Run `./setup-switch.sh /path/to/your/3dxplus_dump` in your terminal.
-3. The script will automatically:
-   - Verify your Python and devkitPro installations.
-   - Set up Zig and generate synchronized physics (`phys_rc.c` + `data/phys.img`) via `tools/pipeline.py gen --phys`.
-   - Compile `super3dx+nx.nro` and package everything into `output-switch/`.
+2. Build the desktop port first (`./setup.sh` on Linux/macOS or `setup.bat` on Windows) — or locate an already-built `Super3DXPlus-Export` / `Super3DXPlus-Japan` folder from another platform.
+3. Run the Switch setup script for your OS:
+   - **Windows:** Double-click **`setup-switch.bat`** (or drag & drop your `Super3DXPlus-Export` build folder onto the script).
+   - **Linux / macOS:** Run `./setup-switch.sh` (or `./setup-switch.sh /path/to/Super3DXPlus-Export`).
+4. The script will automatically:
+   - Reuse the already-converted `data/` from your desktop build (no hour-long re-conversion).
+   - Verify or regenerate matching C headers + synchronized `data/phys.img` (`gensrc`) if needed.
+   - Compile `super3dx+nx.nro` (using system devkitPro, Windows MSYS2, or portable Linux devkitPro) and package everything into `output-switch/`.
 
 > [!WARNING]
 > Always keep `super3dx+nx.nro` and `data/phys.img` from the **exact same build**. Mixing files from different builds will cause `rc: bad address` crashes when entering a race.
@@ -79,6 +79,6 @@ sdmc:/
 ---
 
 ### 📜 Credits & License
-- **Nintendo Switch Port (Super3DXPlus-NX / NSwitch3DX+):** Holymagi, FuraHan (dedicated Switch frontend, HD Rumble, `clkrst`, 2P Split-Screen Versus, v1.1.2 sync)
+- **Nintendo Switch Port (Super3DXPlus-NX / NSwitch3DX+):** Holymagi, FuraHan (dedicated Switch frontend, HD Rumble, `clkrst`, v1.1.2 sync, desktop-build-reusing Switch setup)
 - **Upstream Projects (Super3DX+ & Re3DX+):** [smolderyguest](<https://github.com/smolderyguest/Super3DXPlus>), [Allannn-sudo](<https://github.com/Allannn-sudo>), & other contributors — see `NOTICE.md` for full attributions.
 - **License:** Distributed under the **MIT License** — see `LICENSE` for details.

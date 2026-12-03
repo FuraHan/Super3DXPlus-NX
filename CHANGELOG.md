@@ -6,8 +6,7 @@ What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explana
 
 - **Synced with Upstream Super3DX+ v1.1.2 (`04a720b`):** Brings in oncoming-lane traffic, stage effects (`stagefx.c`), tail-lamp trails (`trail.c`), Free Drive, Time Attack records, `VS_BUILD 173`, `CENTER TACH`, and all upstream audio/visual/stability fixes while keeping upstream `src/` unmodified via `platform/switch/` shims.
 - **Dedicated Switch Frontend (`platform/switch/main_switch.c`):** 8 MB main-thread stack for recompiled physics, Horizon OS `appletMainLoop()` lifecycle handling, safe official DVFS clock boost via `clkrst` (`sys-clk` compatible, restored on exit), native `libnx` HD Rumble, physical Switch button labels & A/B/X/Y swap detection, `nifmInitialize` + `socketInitializeDefault`, 64 KB buffered log with scrubbing, `rename()` EEXIST wrapper + `.tmp` save recovery, and touch-mouse deduplication.
-- **2-Player Local Vertical Split-Screen Versus (`platform/switch/splitscreen.c`):** Dual recompiled physics contexts (`p2_car.o`), `640×720` Left/Right viewports, official Switch Controller Pairing Applet (`hidLaShowControllerSupport`), Single Horizontal Joy-Con support, P2 Saved Garage & New Car Select, and per-player HD Rumble (`VS_BUILD 173`).
-- **Streamlined Switch Builders:** `setup-switch.bat` (Windows MSYS2), `setup-switch.sh` (Linux/macOS), `platform/switch/Makefile`, and `platform/switch/build_switch.py` (with optional portable Linux x86_64 devkitPro setup).
+- **Streamlined Switch Builders (`tools/setup_switch.py`):** `setup-switch.bat` (Windows MSYS2), `setup-switch.sh` (Linux/macOS), `platform/switch/Makefile`, and `platform/switch/build_switch.py` (with optional portable Linux x86_64 devkitPro setup) now reuse an already-built desktop port (`Super3DXPlus-Export/` or `Super3DXPlus-Japan/`) just like the Android and Pi setups.
 
 ---
 

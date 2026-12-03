@@ -2,11 +2,10 @@
 
 `platform/switch/` builds `super3dx+nx.nro`, a Nintendo Switch homebrew port of
 upstream **Super3DX+ v1.1.2** using **devkitA64 + libnx + switch-sdl2 + switch-mesa**.
-It includes a dedicated Switch frontend (`main_switch.c`), 2-player local vertical
-split-screen versus (`splitscreen.c`), native Switch HD Rumble, official Horizon OS
-DVFS clock boost via `clkrst` (`sys-clk` compatible), physical Switch button labels,
-and POSIX/GLES shims (`nxport.h`, `include/sys/mman.h`) so upstream `src/` files
-stay unmodified.
+It includes a dedicated Switch frontend (`main_switch.c`), native Switch HD Rumble,
+official Horizon OS DVFS clock boost via `clkrst` (`sys-clk` compatible), physical
+Switch button labels, and POSIX/GLES shims (`nxport.h`, `include/sys/mman.h`) so
+upstream `src/` files stay unmodified.
 
 > Status: **tested on Switch hardware with the Export (English) build.** The
 > Japan (JPN) build has not been tried on Switch; use it at your own risk and
@@ -68,6 +67,25 @@ PowerShell):
    etc. It deliberately does not embed any game data in the NRO.
 
 ## 3. Build
+
+### Option A — Guided Setup (Recommended: reuses an already-built desktop port)
+
+Just like upstream's Android and Raspberry Pi setups, run the main desktop setup
+first (`./setup.sh` on Linux/macOS or `setup.bat` on Windows) so your converted
+`Super3DXPlus-Export/` (or `Super3DXPlus-Japan/`) build already exists, then run:
+
+```bash
+./setup-switch.sh
+# or point directly at an existing build from another folder (e.g. a Linux build):
+./setup-switch.sh /path/to/Super3DXPlus-Export
+```
+
+On Windows, double-click `setup-switch.bat` (or drag & drop your `Super3DXPlus-Export`
+folder onto it). It reuses your already-converted `data/`, regenerates only the fast
+C headers + synchronized `phys.img` when needed, builds `super3dx+nx.nro`, and stages
+`output-switch/switch/super3dx+nx/` ready to copy to your SD card.
+
+### Option B — Direct NRO Compile
 
 ```bash
 make -C platform/switch
@@ -164,39 +182,13 @@ saved to `save/bindings`.
 | **Y** (West) | View / Change Screen | Change Camera View |
 | **X** (North) | — | Headlight Flash |
 | **+ (Plus)** | Start / Confirm | Pause Race |
-| **- (Minus)** | View / Change Screen / Pair Joy-Con (VS Lobby) | Change Camera View |
+| **- (Minus)** | View / Change Screen | Change Camera View |
 | **Left Stick / D-Pad** | Navigate Menus | Steer Left / Right (D-Pad Up/Down also Shift) |
 | **Touchscreen** | Tap Menu Buttons | Touch HUD (if launched with `--hud touch`) |
 
 - **Versus (LAN / Online):** Uses the shared `net.c` / `vs_host.c` implementation (protocol `VS_BUILD 173` in v1.1.2). All machines must run the same protocol version.
 
-## 6. 2-Player Local Split-Screen Versus
-
-Play **2-Player Local Vertical Split-Screen Versus** (`640×720` Left for Player 1,
-`640×720` Right for Player 2) on a single Switch with either full controllers (Pro
-Controller, Dual Joy-Con, Handheld + Wireless) or two **Single Horizontal Joy-Cons**:
-
-1. Go to **PLAY → VERSUS → LOCAL BATTLE (LAN)** and select **HOST A GAME**.
-2. Press **`-` (Minus)** (or **`Y` / West** on a horizontal single Joy-Con) on the
-   Versus Lobby screen to open the official **Nintendo Switch Controller Pairing Applet**
-   (`hidLaShowControllerSupport`). Press **`SL + SR`** on detached Joy-Cons for single
-   horizontal mode, or **`L + R`** on full controllers.
-3. Press **`+` or `A`** on Controller 2 to join, use **`L` / `R`** (or **`SL` / `SR`**)
-   to switch between **Saved Garage** and **New Car Select**, and press **`A`** to mark
-   **2P READY**.
-4. Player 1 starts the race and picks the course and time of day. Both players get
-   independent cameras, HUD gauges/minimaps, and independent HD Rumble.
-
-| Single Horizontal Joy-Con Input | Action |
-| :--- | :--- |
-| **Analog Stick (Rotated 90°)** | Steer Left / Right & Navigate Menus |
-| **Right Face Button** (`Down` on L, `X` on R) | Gas / Confirm (`A`) |
-| **Bottom Face Button** (`Left` on L, `A` on R) | Brake / Back (`B`) |
-| **`SR` / `SL`** | Shift Up / Shift Down (Next / Prev Tab) |
-| **Top Face Button** (`Right` on L, `Y` on R) | Change Camera View |
-| **Left Face Button** (`Up` on L, `B` on R) | Headlight Flash (Race) / Pair Joy-Con (Lobby) |
-
-## 7. Performance, Clocks & Known Limits
+## 6. Performance, Clocks & Known Limits
 
 - **DVFS Clock Boost (`clkrst`):** On startup, `main_switch.c` requests Horizon OS's
   official maximum DVFS table clocks (`1785 MHz CPU / 768 MHz GPU (460.8 MHz fallback) / 1600 MHz EMC`)
@@ -216,7 +208,7 @@ Controller, Dual Joy-Con, Handheld + Wireless) or two **Single Horizontal Joy-Co
 - This build has not been signed for retail firmware; run it through the
   Homebrew Menu as usual.
 
-## 8. Publishing a fork
+## 7. Publishing a fork
 
 Keep the source tree source-only: keep the MIT license, `NOTICE` and credits,
 and never commit the converted `data/`, the arcade dump, generated game-derived

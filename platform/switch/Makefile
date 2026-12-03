@@ -1,8 +1,8 @@
 # Super3DX+ NX for Nintendo Switch (homebrew)
 #
 # Builds super3dx+nx.nro from the shared src/, the dedicated Switch frontend
-# (platform/switch/main_switch.c + splitscreen.c), and the SDL2 audio/movie/wheel
-# helpers, using devkitPro's devkitA64 + libnx + switch-sdl2 + switch-mesa.
+# (platform/switch/main_switch.c), and the SDL2 audio/movie/wheel helpers,
+# using devkitPro's devkitA64 + libnx + switch-sdl2 + switch-mesa.
 #
 #   make -C platform/switch
 #
@@ -68,18 +68,7 @@ WRAP_FLAGS := \
 	-Wl,--wrap=bind_axis_name \
 	-Wl,--wrap=render_screen_env \
 	-Wl,--wrap=fopen \
-	-Wl,--wrap=rename \
-	-Wl,--wrap=car_start \
-	-Wl,--wrap=car_update \
-	-Wl,--wrap=render_begin \
-	-Wl,--wrap=render_blur_begin \
-	-Wl,--wrap=spark_step \
-	-Wl,--wrap=snd_update \
-	-Wl,--wrap=hud_draw \
-	-Wl,--wrap=glBindFramebuffer \
-	-Wl,--wrap=glViewport \
-	-Wl,--wrap=glScissor \
-	-Wl,--wrap=glDisable
+	-Wl,--wrap=rename
 
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,--gc-sections $(WRAP_FLAGS) -Wl,-Map,$(notdir $*.map)
 
@@ -107,7 +96,7 @@ SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 
 export LD	:=	$(CXX)
-export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) p2_car.o $(SFILES:.s=.o) $(addsuffix .o,$(BINFILES))
+export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o) $(addsuffix .o,$(BINFILES))
 
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
@@ -146,16 +135,9 @@ else
 
 .PHONY: all
 
-DEPENDS	:=	$(filter-out p2_car.d,$(OFILES:.o=.d))
+DEPENDS	:=	$(OFILES:.o=.d)
 
 all: $(OUTPUT).nro
-
-# Duplicate car.o with car_* / CAR_SPEC_FD3S prefixed as p2_* for Player 2's
-# isolated physics state in 2-Player Local Split-Screen Versus.
-p2_car.o: car.o
-	@echo "generating p2_car.o ..."
-	@$(PREFIX)nm -g --defined-only car.o | awk 'NF>=3 && ($$NF ~ /^car_/ || $$NF == "CAR_SPEC_FD3S") { print $$NF " p2_" $$NF }' > p2_car_syms.txt
-	@$(PREFIX)objcopy --redefine-syms=p2_car_syms.txt car.o p2_car.o
 
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp $(SWITCH_ICON)
 

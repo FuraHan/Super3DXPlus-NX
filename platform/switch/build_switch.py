@@ -53,7 +53,6 @@ LIBS_PKGS = [
 
 SRCS = [
     "platform/switch/main_switch.c",
-    "platform/switch/splitscreen.c",
     "platform/sdl2/wheel.c",
     "platform/sdl2/bgm.c",
     "platform/sdl2/movie.c",
@@ -270,8 +269,6 @@ def build_nro(opt="-O3", jobs=None):
     dkp = setup_dkp()
     gcc = os.path.join(dkp, "devkitA64", "bin", "aarch64-none-elf-gcc")
     gxx = os.path.join(dkp, "devkitA64", "bin", "aarch64-none-elf-g++")
-    objcopy = os.path.join(dkp, "devkitA64", "bin", "aarch64-none-elf-objcopy")
-    nm = os.path.join(dkp, "devkitA64", "bin", "aarch64-none-elf-nm")
     nacptool = os.path.join(dkp, "tools", "bin", "nacptool")
     elf2nro = os.path.join(dkp, "tools", "bin", "elf2nro")
     specs = os.path.join(dkp, "libnx", "switch.specs")
@@ -350,23 +347,6 @@ def build_nro(opt="-O3", jobs=None):
             for fut in concurrent.futures.as_completed(futs):
                 fut.result()
 
-    # Generate p2_car.o from car.o for Player 2's isolated physics state in 2P Split-Screen
-    car_obj = os.path.join(obj_dir, "car.o")
-    p2_car_obj = os.path.join(obj_dir, "p2_car.o")
-    if newer(car_obj, p2_car_obj):
-        say("generating p2_car.o for 2-player split-screen physics...")
-        nm_out = subprocess.check_output([nm, "-g", "--defined-only", car_obj], env=env, text=True)
-        sym_map_file = os.path.join(OUT_DIR, "p2_car_syms.txt")
-        with open(sym_map_file, "w") as sf:
-            for line in nm_out.splitlines():
-                parts = line.strip().split()
-                if len(parts) >= 3:
-                    sym = parts[-1]
-                    if sym.startswith("car_") or sym == "CAR_SPEC_FD3S":
-                        sf.write("%s p2_%s\n" % (sym, sym))
-        run([objcopy, "--redefine-syms=" + sym_map_file, car_obj, p2_car_obj], cwd=ROOT, env=env)
-    objs.append(p2_car_obj)
-
     elf_path = os.path.join(OUT_DIR, "super3dx+nx.elf")
     nacp_path = os.path.join(OUT_DIR, "super3dx+nx.nacp")
     icon_path = os.path.join(OUT_DIR, "icon.jpg")
@@ -382,17 +362,6 @@ def build_nro(opt="-O3", jobs=None):
             "-Wl,--wrap=render_screen_env",
             "-Wl,--wrap=fopen",
             "-Wl,--wrap=rename",
-            "-Wl,--wrap=car_start",
-            "-Wl,--wrap=car_update",
-            "-Wl,--wrap=render_begin",
-            "-Wl,--wrap=render_blur_begin",
-            "-Wl,--wrap=spark_step",
-            "-Wl,--wrap=snd_update",
-            "-Wl,--wrap=hud_draw",
-            "-Wl,--wrap=glBindFramebuffer",
-            "-Wl,--wrap=glViewport",
-            "-Wl,--wrap=glScissor",
-            "-Wl,--wrap=glDisable",
             "-L" + os.path.join(dkp, "portlibs", "switch", "lib"),
             "-L" + os.path.join(dkp, "libnx", "lib"),
         ]

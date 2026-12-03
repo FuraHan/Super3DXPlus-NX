@@ -15,7 +15,6 @@
  *   with synthetic mouse-event deduplication.
  * - Horizon OS network stack initialized via nifmInitialize + socketInitializeDefault()
  *   for LAN / Online Versus over Wi-Fi.
- * - 2-Player Local Vertical Split-Screen Versus (splitscreen.c).
  */
 #include <SDL.h>
 #include <SDL_thread.h>
@@ -41,7 +40,6 @@ u32 __nx_main_thread_stack_size = 8 * 1024 * 1024;
 #include "movie.h"
 #include "netdiag.h"
 #include "sound.h"
-#include "splitscreen.h"
 #include "wheel.h"
 
 #define LAYOUT_W 1024
@@ -596,12 +594,7 @@ static int file_exists(const char *path) {
   return 1;
 }
 
-static int is_p1_pad_instance(SDL_JoystickID id) {
-  if (!PAD[0]) return 1;
-  return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(PAD[0])) == id;
-}
-
-static void poll_events(int *left_down, int *finger_down, int p1_single_joycon) {
+static void poll_events(int *left_down, int *finger_down) {
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
     switch (e.type) {
@@ -616,11 +609,11 @@ static void poll_events(int *left_down, int *finger_down, int p1_single_joycon) 
       break;
     case SDL_CONTROLLERBUTTONDOWN:
     case SDL_CONTROLLERBUTTONUP:
-      if (!p1_single_joycon && e.cbutton.which != wheel_instance() && is_p1_pad_instance(e.cbutton.which))
+      if (e.cbutton.which != wheel_instance())
         pad_button(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN);
       break;
     case SDL_CONTROLLERAXISMOTION:
-      if (!p1_single_joycon && e.caxis.which != wheel_instance() && is_p1_pad_instance(e.caxis.which))
+      if (e.caxis.which != wheel_instance())
         pad_axis(e.caxis.axis, e.caxis.value);
       break;
     case SDL_JOYDEVICEADDED:
@@ -919,22 +912,19 @@ int main(int argc, char **argv) {
     app_resize(fb_w, fb_h);
     bgm_init(P.data_dir);
     audio_open();
-    splitscreen_init(P.data_dir, P.save_dir);
   }
 
   double last = 0;
   int movie = -1;
   int left_down = 0;
   int finger_down = 0;
-  int p1_single_joycon = 0;
 
   while (!P.quit && !P.fail
 #ifdef __SWITCH__
          && appletMainLoop()
 #endif
   ) {
-    p1_single_joycon = splitscreen_poll_pads(pad_input, pad_axis);
-    poll_events(&left_down, &finger_down, p1_single_joycon);
+    poll_events(&left_down, &finger_down);
     pad_repeat();
 
     if (app_exit_requested()) {
@@ -945,7 +935,7 @@ int main(int argc, char **argv) {
     if (P.resized) {
       P.resized = 0;
       fit_window(P.win_w, P.win_h, &fb_w, &fb_h);
-      if (!splitscreen_is_active()) app_resize(fb_w, fb_h);
+      app_resize(fb_w, fb_h);
     }
 
     input_ev ev[EV_MAX];
@@ -962,14 +952,7 @@ int main(int argc, char **argv) {
       else if (ev[i].kind == 4) app_readout(-1);
       else if (ev[i].kind == 5) app_phys(-1);
       else if (ev[i].kind == 6) app_tune(-1);
-      else if (ev[i].kind == 2) {
-        if (splitscreen_is_active() && app_racing() && (ev[i].flags & 1) && !(ev[i].flags >> 1) &&
-            bind_lookup(BIND_RACE, ev[i].phase, ev[i].code) == BR_CAMERA) {
-          splitscreen_p1_toggle_camera();
-        } else {
-          app_input(ev[i].phase, ev[i].code, ev[i].flags & 1, ev[i].flags >> 1);
-        }
-      }
+      else if (ev[i].kind == 2) app_input(ev[i].phase, ev[i].code, ev[i].flags & 1, ev[i].flags >> 1);
       else app_touch((void *)(intptr_t)1, ev[i].phase, ev[i].x, ev[i].y);
     }
 
@@ -979,10 +962,9 @@ int main(int argc, char **argv) {
 
     int level = app_black_level();
     if (level > 0) lv_ensure(fb_w, fb_h);
-    unsigned int target_fbo = level > 0 ? LV.fbo : 0;
-    glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, level > 0 ? LV.fbo : 0);
 
-    splitscreen_frame(dt, P.win_w, P.win_h, fb_w, fb_h, target_fbo);
+    app_frame(dt);
 
     pad_rumble_frame();
     wheel_frame();
@@ -1019,7 +1001,6 @@ int main(int argc, char **argv) {
   }
 
   app_vs_leave();
-  splitscreen_quit();
   wheel_quit();
   movie_stop();
 #ifdef __SWITCH__

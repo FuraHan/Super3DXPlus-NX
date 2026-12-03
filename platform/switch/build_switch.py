@@ -298,7 +298,6 @@ def build_nro(opt="-O3", jobs=None):
         "-I" + os.path.join(ROOT, "src", "phys"),
         "-I" + os.path.join(ROOT, "platform", "sdl2"),
         "-I" + os.path.join(ROOT, "third_party", "stb"),
-        "-I" + os.path.join(ROOT, "third_party", "khronos"),
         "-I" + os.path.join(dkp, "portlibs", "switch", "include", "SDL2"),
         "-I" + os.path.join(dkp, "portlibs", "switch", "include"),
         "-I" + os.path.join(dkp, "libnx", "include"),

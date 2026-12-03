@@ -43,7 +43,7 @@ BUILD	:=	build
 SOURCES	:=	../../src ../../src/phys ../../platform/sdl2 ../../platform/switch
 INCLUDES:=	../../platform/switch/include ../../platform/switch \
 		../../src ../../src/phys ../../platform/sdl2 \
-		../../third_party/stb ../../third_party/khronos
+		../../third_party/stb
 
 # ----------------------------------------------------------------------------
 # devkitA64 / switch-sdl2 / switch-mesa

@@ -9,27 +9,6 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#ifdef __SWITCH__
-#include <switch/kernel/mutex.h>
-
-/* devkitA64's newlib has no pread(). Serialise lseek+read so concurrent
- * texture uploads cannot move the shared file offset out from under each
- * other. */
-static Mutex wmmt_pread_lock; /* statically zero-initialised */
-static ssize_t wmmt_pread(int fd, void *buf, size_t n, off_t off) {
-  mutexLock(&wmmt_pread_lock);
-  if (lseek(fd, off, SEEK_SET) == (off_t)-1) {
-    mutexUnlock(&wmmt_pread_lock);
-    return -1;
-  }
-  ssize_t r = read(fd, buf, n);
-  mutexUnlock(&wmmt_pread_lock);
-  return r;
-}
-#else
-#define wmmt_pread pread
-#endif
-
 #include "gl.h"
 #ifdef WMMT_EGL
 #include <EGL/egl.h>
@@ -661,7 +640,7 @@ static int is_pot(int v) { return v > 0 && (v & (v - 1)) == 0; }
 static int read_at(int fd, void *dst, size_t n, off_t off) {
   char *d = dst;
   while (n) {
-    ssize_t r = wmmt_pread(fd, d, n, off);
+    ssize_t r = pread(fd, d, n, off);
     if (r <= 0) return -1;
     d += r;
     n -= (size_t)r;

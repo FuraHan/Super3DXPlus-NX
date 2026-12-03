@@ -11,34 +11,6 @@
 #include "netdiag.h"
 #include "netsock.h"
 
-/* The socket stack must be started once for the whole process. Keeping this in
- * net.c (instead of a static inline in the header) matters on Switch: a static
- * local there would be one per translation unit, so net.c, nat.c and vs_host.c
- * could each try to initialise libnx's BSD service. */
-int net_sock_init(void) {
-  static int done;
-  if (done) return 0;
-#ifdef _WIN32
-  WSADATA w;
-  if (WSAStartup(MAKEWORD(2, 2), &w) != 0) return -1;
-#else
-#ifdef __SWITCH__
-  /* nifm is advisory: LAN play can work without an internet connection, but
-   * libnx still needs its network service before BSD sockets will open. */
-  Result nifm_rc = nifmInitialize(NifmServiceType_User);
-  Result sock_rc = socketInitializeDefault();
-  if (R_FAILED(sock_rc)) {
-    fprintf(stderr, "net: socketInitializeDefault failed (0x%08x)\n", (unsigned)sock_rc);
-    return -1;
-  }
-  if (R_FAILED(nifm_rc))
-    fprintf(stderr, "net: nifmInitialize failed (0x%08x), continuing\n", (unsigned)nifm_rc);
-#endif
-#endif
-  done = 1;
-  return 0;
-}
-
 enum { HELLO = 1, LOBBY, START, GO, RACE, BYE, DISCOVER, OFFER, CLOSED };
 #define SCAN_EVERY 1.0
 #define SCAN_GONE 4.0
@@ -234,19 +206,11 @@ int net_open(const char *host, int port, uint32_t id) {
   memset(&a, 0, sizeof a);
   a.sin_family = AF_INET;
   a.sin_port = htons((uint16_t)port);
-  if (inet_pton(AF_INET, host, &a.sin_addr) != 1) {
-    fprintf(stderr, "versus: client got a bad address\n");
-    return -1;
-  }
+  if (inet_pton(AF_INET, host, &a.sin_addr) != 1) return -1;
   net_fd fd = socket(AF_INET, SOCK_DGRAM, 0);
-  if (!net_fd_ok(fd)) {
-    fprintf(stderr, "versus: client socket() failed (errno %d: %s)\n", errno, strerror(errno));
-    return -1;
-  }
+  if (!net_fd_ok(fd)) return -1;
   net_fd_nonblock(fd);
   if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
-    int e = errno;
-    fprintf(stderr, "versus: client connect(port %d) failed (errno %d: %s)\n", port, e, strerror(e));
     net_fd_close(fd);
     return -1;
   }

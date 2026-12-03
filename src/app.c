@@ -1943,7 +1943,7 @@ static void garage_save(void) {
     remove(bak);
     rename(path, bak);
   }
-#if defined(_WIN32) || defined(__SWITCH__)
+#ifdef _WIN32
   remove(path); /* (Windows' rename does not replace) */
 #endif
   if (rename(tmp, path) != 0) fprintf(stderr, "garage%d: could not move the new file in\n", G.menu.save_slot);
@@ -4204,10 +4204,7 @@ static void vs_off(void) {
 /* host a game here: the host on UDP , this app's client on the loopback */
 static void vs_host_start(int online) {
   vs_off();
-  int host_rc = vs_host_open(G.vs_id, online);
-  int client_rc = host_rc == 0 ? net_open("127.0.0.1", vs_host_port(), G.vs_id) : -1;
-  if (host_rc != 0 || client_rc != 0) {
-    fprintf(stderr, "versus: hosting failed (host=%d, client=%d, port=%d)\n", host_rc, client_rc, vs_host_port());
+  if (vs_host_open(G.vs_id, online) != 0 || net_open("127.0.0.1", vs_host_port(), G.vs_id) != 0) {
     vs_off();
     snprintf(G.menu.vs.note, sizeof G.menu.vs.note, "COULD NOT START HOSTING: PORT IN USE OR BLOCKED");
     vs_last_set("COULD NOT HOST: NO FREE PORT");

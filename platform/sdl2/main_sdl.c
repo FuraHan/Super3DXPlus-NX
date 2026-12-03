@@ -1591,7 +1591,6 @@ int main(int argc, char **argv) {
   vwheel_init();
   const double vpad_t0 = now_s();
   int left_down = 0;
-  int finger_down = 0; /* a touchscreen (Switch): if switch-sdl2 also makes mouse events from a touch, ignore them */
   const double quit_at = getenv("MT3DX_AUTOQUIT") ? now_s() + atof(getenv("MT3DX_AUTOQUIT")) : 0; /* tests: leave after n s */
   while (!P.quit && !P.fail) {
     SDL_Event e;
@@ -1691,33 +1690,18 @@ int main(int argc, char **argv) {
       }
       break;
     case SDL_MOUSEBUTTONDOWN:
-      if (!finger_down && e.button.button == SDL_BUTTON_LEFT) {
+      if (e.button.button == SDL_BUTTON_LEFT) {
         left_down = 1;
         push_ev(0, TOUCH_BEGAN, to_layout_x(e.button.x), to_layout_y(e.button.y));
       }
       break;
     case SDL_MOUSEMOTION:
-      if (!finger_down && left_down) push_ev(0, TOUCH_MOVED, to_layout_x(e.motion.x), to_layout_y(e.motion.y));
+      if (left_down) push_ev(0, TOUCH_MOVED, to_layout_x(e.motion.x), to_layout_y(e.motion.y));
       break;
     case SDL_MOUSEBUTTONUP:
-      if (!finger_down && e.button.button == SDL_BUTTON_LEFT && left_down) {
+      if (e.button.button == SDL_BUTTON_LEFT && left_down) {
         left_down = 0;
         push_ev(0, TOUCH_ENDED, to_layout_x(e.button.x), to_layout_y(e.button.y));
-      }
-      break;
-    /* Touchscreens (Switch, tablets): SDL reports the position normalised to
-     * the window, so it goes through the same letterbox mapping as the mouse. */
-    case SDL_FINGERDOWN:
-      finger_down = 1;
-      push_ev(0, TOUCH_BEGAN, to_layout_x((int)(e.tfinger.x * P.win_w)), to_layout_y((int)(e.tfinger.y * P.win_h)));
-      break;
-    case SDL_FINGERMOTION:
-      if (finger_down) push_ev(0, TOUCH_MOVED, to_layout_x((int)(e.tfinger.x * P.win_w)), to_layout_y((int)(e.tfinger.y * P.win_h)));
-      break;
-    case SDL_FINGERUP:
-      if (finger_down) {
-        finger_down = 0;
-        push_ev(0, TOUCH_ENDED, to_layout_x((int)(e.tfinger.x * P.win_w)), to_layout_y((int)(e.tfinger.y * P.win_h)));
       }
       break;
     case SDL_KEYDOWN:
